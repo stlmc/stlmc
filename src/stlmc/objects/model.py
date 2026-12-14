@@ -10,6 +10,18 @@ from ..constraints.model_transform import (
 from ..constraints.substitution import substitution
 
 
+def module_transitions(module):
+    """Return ordered (guard, reset, optional target index) records.
+
+    An explicit sequence preserves repeated guards. Older callers and
+    artifacts may still provide only the guard-keyed jump and target maps.
+    """
+    if "transitions" in module:
+        return module["transitions"]
+    targets = module.get("jp_d", {})
+    return tuple((guard, reset, targets.get(guard)) for guard, reset in module["jump"].items())
+
+
 class Model:
     def __init__(self):
         self.boolean_abstract = dict()
@@ -245,21 +257,11 @@ class StlMC(Model):
         track_dict = dict()
         substitute_dict = make_dict(bound, self.mode_var_dict, self.range_dict, self.const_dict, "_t")
 
-        total_mode_num = len(self.modules)
-        index = 0
         for module_index, mode_module in enumerate(self.modules):
-            mode_const_list = list()
-            mode_const_list.extend(mode_module["mode"].children)
-            new_mode_const = And(mode_const_list)
-
-            jump_dict = mode_module["jump"]
-
             jump_sub_children = list()
 
-            for jump_pre in jump_dict:
-                jump_flat = list()
-                jump_flat.append(jump_pre)
-                jump_post = jump_dict[jump_pre]
+            for jump_pre, jump_post, _ in module_transitions(mode_module):
+                jump_flat = [jump_pre]
                 if isinstance(jump_post, And):
                     jump_flat.extend(jump_post.children)
                 else:
@@ -301,7 +303,6 @@ class StlMC(Model):
                 jumps.append(jump_const)
 
             all_jumps.append(Or(jumps))
-            index += 1
         return all_jumps, track_dict
 
     def make_consts(self, bound):

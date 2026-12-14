@@ -5,6 +5,7 @@ from ..constraints.constraints import (
     Multinary, Ode, Pow, Real, RealVal, Sin, Sqrt, Tan, Unary,
 )
 from ..exceptions import NotSupportedError
+from ..objects.model import module_transitions
 
 
 TRANSCENDENTAL = (Sqrt, Sin, Cos, Tan, Arcsin, Arccos, Arctan)
@@ -102,7 +103,7 @@ def validate_model_solver_support(solver, model):
         validate_formula_solver_support(solver, module["mode"])
         validate_formula_solver_support(solver, module["inv"])
         _validate_expression(solver, module["flow"])
-        for guard, reset in module["jump"].items():
+        for guard, reset, _ in module_transitions(module):
             validate_formula_solver_support(solver, guard)
             validate_formula_solver_support(solver, reset)
 
@@ -112,6 +113,6 @@ def model_requires_dreal(model):
     expressions.extend(model.const_dict.values())
     for module in model.modules:
         expressions.extend((module["mode"], module["inv"], module["flow"]))
-        for guard, reset in module["jump"].items():
+        for guard, reset, _ in module_transitions(module):
             expressions.extend((guard, reset))
     return any(expression_requires_dreal(expression) for expression in expressions)

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 from ..constraints.constraints import And, BoolVal, Formula
-from ..objects.model import Model, StlMC
+from ..objects.model import Model, StlMC, module_transitions
 
 
 @dataclass(frozen=True)
@@ -40,10 +40,9 @@ class ExplicitPathProvider(PathProvider):
 
     @staticmethod
     def _outgoing(model: StlMC, source: int) -> List[TransitionChoice]:
-        module = model.modules[source]
+        transitions = module_transitions(model.modules[source])
         result = []
-        for jump_index, guard in enumerate(module["jump"]):
-            target = module["jp_d"].get(guard)
+        for jump_index, (_, _, target) in enumerate(transitions):
             targets = (
                 [target]
                 if target is not None
@@ -57,7 +56,7 @@ class ExplicitPathProvider(PathProvider):
         # Normal STL encoding permits a steady transition at a variable point.
         # Reachability encoding intentionally omits it.
         if not model.is_gen_reach_condition():
-            result.append(TransitionChoice(source, len(module["jump"]), source))
+            result.append(TransitionChoice(source, len(transitions), source))
         return result
 
     def _enumerate(self, model: StlMC, bound: int):

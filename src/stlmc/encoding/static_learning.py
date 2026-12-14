@@ -6,7 +6,7 @@ from ..constraints.logical_normalization import reduce_not
 from ..constraints.encoding_helpers import clause, ordered_clause
 from ..constraints.robustness_transform import relaxing
 from ..constraints.substitution import substitution
-from ..objects.model import Model
+from ..objects.model import Model, module_transitions
 from ..solver.abstract_solver import IncrementalFormulaSolver, SolverStatus
 
 
@@ -47,9 +47,8 @@ class StaticLearner:
         for module in self.model.modules:
             model_clause.update(dict.fromkeys(ordered_clause(module["mode"])))
             model_clause.update(dict.fromkeys(ordered_clause(module["inv"])))
-            jumps = module["jump"]
-            for cond in jumps:
-                model_clause.update(dict.fromkeys(ordered_clause(cond)))
+            for guard, _, _ in module_transitions(module):
+                model_clause.update(dict.fromkeys(ordered_clause(guard)))
 
         neg_formula = reduce_not(Not(self.formula))
         neg_relaxed_formula = relaxing(neg_formula, delta)

@@ -315,9 +315,16 @@ class _ModelTransformer(Transformer):
         jumps, jump_ids = {}, {}
         for condition, jump, jump_id in children:
             jumps[condition] = jump
-            if jump_id is not None:
+            if jump_id is None:
+                jump_ids.pop(condition, None)
+            else:
                 jump_ids[condition] = jump_id
-        return jumps, jump_ids
+        fields = {"jump": jumps, "jp_d": jump_ids}
+        # Keep the maps for callers of the old module format. The ordered
+        # records preserve alternatives when the guard keys collapse.
+        if len(jumps) != len(children):
+            fields["transitions"] = tuple(children)
+        return fields
 
     def mode_module(self, children):
         mode, invariant, flow, jumps = children
@@ -325,8 +332,7 @@ class _ModelTransformer(Transformer):
         dynamics = Ode(variables, expressions) if kind == "ode" else Function(
             variables, expressions
         )
-        return {"mode": mode, "inv": invariant, "flow": dynamics,
-                "jump": jumps[0], "jp_d": jumps[1]}
+        return {"mode": mode, "inv": invariant, "flow": dynamics, **jumps}
 
     def init_decl(self, children):
         return "init", And(children)

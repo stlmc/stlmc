@@ -12,6 +12,7 @@ from ..constraints.analysis import get_vars
 from ..constraints.constraints import Binary, Div, Dynamics, Mul, Multinary, Ode, Pow, Unary
 from ..constraints.substitution import substitution
 from ..exceptions import ElementNotFoundError, NotSupportedError, SolverUnavailableError
+from ..objects.model import module_transitions
 from .availability import find_dreal
 from .capability import (
     expression_requires_dreal, model_requires_dreal,
@@ -51,7 +52,7 @@ def _requires_nonlinear_logic(model, goals, definitions):
     expressions = [model.init, *model.const_dict.values()]
     for module in model.modules:
         expressions.extend([module["mode"], module["inv"], module["flow"]])
-        for guard, reset in module["jump"].items():
+        for guard, reset, _ in module_transitions(module):
             expressions.extend([guard, reset])
     expressions.extend(substitution(goal.get_formula(), definitions) for goal in goals)
     return any(_nonlinear(expression) for expression in expressions)

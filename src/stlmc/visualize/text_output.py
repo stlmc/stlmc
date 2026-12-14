@@ -3,6 +3,7 @@
 from ..constraints.constraints import Ode
 from ..constraints.substitution import substitution
 from ..constraints.formatting import format_constraint
+from ..objects.model import module_transitions
 from .projection import Projector, continuous_values
 
 
@@ -94,12 +95,13 @@ def write_counterexample_text(
                 ),
                 "jump candidates:",
             ])
-            jumps = module["jump"]
-            if jumps:
-                lines.extend(
-                    "  {} => {}".format(model_text(guard), model_text(reset))
-                    for guard, reset in jumps.items()
-                )
+            transitions = module_transitions(module)
+            if transitions:
+                for guard, reset, target in transitions:
+                    destination = ""
+                    if "transitions" in module and target is not None:
+                        destination = " (target mode index {})".format(target)
+                    lines.append("  {} => {}{}".format(model_text(guard), model_text(reset), destination))
             else:
                 lines.append("  (none)")
 
