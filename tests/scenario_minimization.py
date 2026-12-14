@@ -307,6 +307,24 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
                 "core literal {} is not necessary".format(omitted),
             )
 
+    def test_algebraic_scenario_keeps_exact_arithmetic_clause_polarity(self):
+        x = Real("x")
+        enabled = Bool("enabled")
+        square = Eq(x * x, RealVal("2"))
+        nearby = Lt(x, RealVal("1.41421356237309504880168872420969807856"))
+        solver = Z3FormulaSolver("QF_NRA")
+        solver.add(And([square, Gt(x, RealVal("0")), enabled]))
+        self.assertEqual(solver.check(), SolverStatus.SAT)
+
+        model, boolean_values, numeric_variables = solver.scenario_model()
+
+        self.assertEqual(boolean_values, {enabled: BoolVal("True")})
+        self.assertEqual(numeric_variables, {x})
+        self.assertCountEqual(
+            evaluated_arithmetic_literals({square, nearby}, numeric_variables, model),
+            [Eq(square, BoolVal("True")), Eq(nearby, BoolVal("False"))],
+        )
+
     def test_concrete_scenario_keeps_arithmetic_clause_polarity(self):
         x = Real("x")
         clause = Gt(x, RealVal("0"))

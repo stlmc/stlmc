@@ -2,7 +2,7 @@ import time
 from typing import Dict, List, Set, Tuple
 
 from ..constraints.constraints import (
-    And, Bool, BoolVal, Eq, Formula, Int, Not, Real,
+    And, Bool, BoolVal, Eq, Formula, Not,
 )
 from ..constraints.analysis import size_of_tree
 from ..constraints.encoding_helpers import clause
@@ -396,36 +396,28 @@ class TwoStepAlgorithm(Algorithm):
             total_time += scenario_e - scenario_s
             # sat, find counterexample
             if result == SolverStatus.SAT:
-                m = self.scenario_solver.model()
-                assn = m
-                assn_dict = assn.get_assignments()
+                model_assignment, boolean_values, numeric_variables = self.scenario_solver.scenario_model()
                 # pop final and time ordering constraints
                 if is_generalized:
                     self.minimize_solver.push()
 
-                    real_set = set()
                     auxiliary_assignments = []
                     neg_dict: Dict[str, Eq] = dict()
                     bool_assignment_dict: Dict[str, Eq] = dict()
-                    for v in assn_dict:
-                        valuation = assn_dict[v]
-                        if isinstance(v, Bool) and isinstance(valuation, BoolVal):
-                            if is_temporal_auxiliary(v):
-                                literal = Eq(v, valuation)
-                                auxiliary_assignments.append(literal)
-                                self.minimize_solver.add(literal)
-                                continue
-                            track_id = "p@{}".format(v.id)
-                            bool_assignment_dict[track_id] = assert_and_track_assignment(
-                                self.minimize_solver, v, valuation, track_id
-                            )
-                            if valuation == true:
-                                neg_dict[track_id] = Eq(v, false)
-                            else:
-                                neg_dict[track_id] = Eq(v, true)
+                    for variable, valuation in boolean_values.items():
+                        if is_temporal_auxiliary(variable):
+                            literal = Eq(variable, valuation)
+                            auxiliary_assignments.append(literal)
+                            self.minimize_solver.add(literal)
+                            continue
+                        track_id = "p@{}".format(variable.id)
+                        bool_assignment_dict[track_id] = assert_and_track_assignment(
+                            self.minimize_solver, variable, valuation, track_id
+                        )
+                        if valuation == true:
+                            neg_dict[track_id] = Eq(variable, false)
                         else:
-                            assert isinstance(v, Real) or isinstance(v, Int)
-                            real_set.add(v)
+                            neg_dict[track_id] = Eq(variable, true)
 
                     real_dict = dict()
                     # Psi_PAR depends on shifted symbolic endpoints. Include
@@ -436,7 +428,7 @@ class TwoStepAlgorithm(Algorithm):
                         clause(partition_const)
                     )
                     for literal in evaluated_arithmetic_literals(
-                            minimization_clauses, real_set, m):
+                            minimization_clauses, numeric_variables, model_assignment):
                         track_id = "p@real_{}".format(id(literal.left))
                         real_dict[track_id] = literal
                         self.minimize_solver.track(literal, track_id)
@@ -549,19 +541,12 @@ class TwoStepAlgorithm(Algorithm):
                     # point would not make progress over a continuous domain.
                     # Preserve the truth values of arithmetic clauses instead,
                     # so the refinement describes the same symbolic region.
-                    concrete_literals = []
-                    bool_ids = set()
-                    real_set = set()
-                    for variable, valuation in assn_dict.items():
-                        if isinstance(variable, Bool) and isinstance(valuation, BoolVal):
-                            concrete_literals.append(Eq(variable, valuation))
-                            bool_ids.add("p@{}".format(variable.id))
-                        else:
-                            assert isinstance(variable, Real) or isinstance(variable, Int)
-                            real_set.add(variable)
-
+                    concrete_literals = [
+                        Eq(variable, valuation) for variable, valuation in boolean_values.items()
+                    ]
+                    bool_ids = {"p@{}".format(variable.id) for variable in boolean_values}
                     concrete_literals.extend(evaluated_arithmetic_literals(
-                        self.clause_set, real_set, m
+                        self.clause_set, numeric_variables, model_assignment
                     ))
 
                     if len(concrete_literals) == 0:

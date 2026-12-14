@@ -143,6 +143,18 @@ class Z3FormulaSolver(IncrementalFormulaSolver):
         model = Z3Assignment(self._solver.model())
         return Z3Assignment(model._z3_model, {v: model.eval(v) for v in self._variables})
 
+    def scenario_model(self):
+        if self._status != SolverStatus.SAT:
+            raise ValueError("model requires a SAT check")
+        model = Z3Assignment(self._solver.model())
+        # The scenario uses truth values of arithmetic clauses. Keep the Z3
+        # model exact instead of converting its numeric points to STLmc values.
+        boolean_values = {
+            v: model.eval(v) for v in self._variables if isinstance(v, Bool)
+        }
+        numeric_variables = {v for v in self._variables if isinstance(v, (Int, Real))}
+        return model, boolean_values, numeric_variables
+
     def track(self, formula, track_id):
         raise_if_interrupted()
         if track_id in self._tracked:

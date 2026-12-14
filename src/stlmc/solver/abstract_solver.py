@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from abc import ABC
 
+from ..constraints.constraints import Bool, BoolVal, Int, Real
 from ..objects.configuration import Configuration
 
 
@@ -163,6 +164,19 @@ class IncrementalFormulaSolver(ABC):
     @abc.abstractmethod
     def model(self):
         pass
+
+    def scenario_model(self):
+        """Return an evaluable model, Boolean values, and numeric variables."""
+        model = self.model()
+        boolean_values = {}
+        numeric_variables = set()
+        for variable, value in model.get_assignments().items():
+            if isinstance(variable, Bool) and isinstance(value, BoolVal):
+                boolean_values[variable] = value
+            else:
+                assert isinstance(variable, (Int, Real))
+                numeric_variables.add(variable)
+        return model, boolean_values, numeric_variables
 
     @abc.abstractmethod
     def track(self, formula, track_id: str):
