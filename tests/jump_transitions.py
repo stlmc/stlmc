@@ -7,6 +7,7 @@ import unittest
 import z3
 
 from stlmc.artifacts.codec import ArtifactFormatError, dump_artifact, load_artifact
+from stlmc.constraints.constraints import Bool
 from stlmc.encoding.path import ExplicitPathProvider, TransitionChoice
 from stlmc.exceptions import NotSupportedError
 from stlmc.objects.model import module_transitions
@@ -40,7 +41,8 @@ def parse(source=SOURCE):
 def can_take(model, formula, target, reset):
     solver = z3.Solver()
     modes, _ = model.make_mode_consts(1)
-    solver.add(z3Obj(formula), z3Obj(modes[target]), z3.Real("x_1_0") == reset)
+    sources, _ = model.make_mode_consts(0)
+    solver.add(z3Obj(formula), z3Obj(sources[0]), z3Obj(modes[target]), z3.Real("x_1_0") == reset)
     return solver.check() == z3.sat
 
 
@@ -55,23 +57,40 @@ class JumpTransitionsTest(unittest.TestCase):
         self.assertEqual(list(module["jp_d"].values()), [2])
         model.gen_reach_condition()
         jumps, tracks = model.make_jump_consts(0)
-        self.assertEqual([track.id for track in tracks], ["m_0@jump^0_0", "m_0@jump^1_0"])
+        self.assertEqual([track.id for track in tracks], ["m_0@jump^0_0", "m_0@jump^1_0", "m_0@jump^2_0",
+                                                    "m_1@jump^0_0", "m_2@jump^0_0"])
         self.assertTrue(can_take(model, jumps[0], 1, 1))
         self.assertTrue(can_take(model, jumps[0], 2, 2))
         self.assertFalse(can_take(model, jumps[0], 1, 2))
         self.assertFalse(can_take(model, jumps[0], 2, 1))
         candidates = ExplicitPathProvider().candidates(model, 1)
         self.assertEqual([candidate.transitions for candidate in candidates],
-                         [(TransitionChoice(0, 0, 1),), (TransitionChoice(0, 1, 2),)])
-        for candidate, value in zip(candidates, (1, 2)):
+                         [(TransitionChoice(0, 0, 1),), (TransitionChoice(0, 1, 2),),
+                          (TransitionChoice(0, 2, 0),)])
+        for candidate, value in zip(candidates[:2], (1, 2)):
             self.assertTrue(can_take(model, candidate.constraint, value, value))
             self.assertFalse(can_take(model, candidate.constraint, 3 - value, value))
 
         model.gen_stl_condition()
-        self.assertEqual(ExplicitPathProvider._outgoing(model, 0)[-1],
-                         TransitionChoice(0, 2, 0))
+        self.assertEqual(ExplicitPathProvider().candidates(model, 1), candidates)
+        self.assertEqual(model.make_jump_consts(0)[1], tracks)
+
+    def test_direct_implicit_transition_keeps_actual_module(self):
+        model, _ = parse(SOURCE.replace("mode: modeId = 1", "mode: modeId = 0"))
         _, tracks = model.make_jump_consts(0)
-        self.assertIn("m_0@jump^2_0", [track.id for track in tracks])
+        continuation = tracks[Bool("m_0@jump^2_0")]
+        self.assertEqual(continuation, model.keep_state(0))
+
+        source_modes, _ = model.make_mode_consts(0)
+        target_modes, _ = model.make_mode_consts(1)
+        solver = z3.Solver()
+        solver.add(z3Obj(continuation), z3Obj(source_modes[0]))
+        solver.push()
+        solver.add(z3Obj(target_modes[1]))
+        self.assertEqual(solver.check(), z3.unsat)
+        solver.pop()
+        solver.add(z3Obj(target_modes[0]))
+        self.assertEqual(solver.check(), z3.sat)
 
     def test_destination_metadata_does_not_add_a_symbolic_reset(self):
         source = SOURCE.replace("(modeId' = 1) ", "").replace("(modeId' = 2) ", "")
@@ -116,7 +135,7 @@ class JumpTransitionsTest(unittest.TestCase):
         model, *_ = ModelVisitor().get_parse_tree(path)
         self.assertEqual([len(module_transitions(module)) for module in model.modules], [4, 4, 4, 4])
         model.gen_reach_condition()
-        self.assertEqual(len(model.make_jump_consts(0)[1]), 16)
+        self.assertEqual(len(model.make_jump_consts(0)[1]), 20)
 
 
 if __name__ == "__main__":

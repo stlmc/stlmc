@@ -226,7 +226,8 @@ class SegmentDurationTest(unittest.TestCase):
 
 class TimeHorizonIntegrationTest(unittest.TestCase):
     def run_case(self, backend, two_step, reach=False, path='symbolic',
-                 horizon=1, bound=1, audit=False, preprocess=False):
+                 horizon=1, bound=1, audit=False, preprocess=False,
+                 model=MODEL, goal=None, time_bound=2):
         if importlib.util.find_spec(backend) is None:
             self.skipTest('{} binding is optional'.format(backend))
         if importlib.util.find_spec('z3') is None:
@@ -235,11 +236,12 @@ class TimeHorizonIntegrationTest(unittest.TestCase):
         temp_root.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='horizon-', dir=temp_root) as directory:
             work = Path(directory)
-            goal = 'reach (x >= 1.5)' if reach else '[][0,2] (x <= -1)'
-            (work / 'case.model').write_text(MODEL.replace('GOAL', goal))
+            if goal is None:
+                goal = 'reach (x >= 1.5)' if reach else '[][0,2] (x <= -1)'
+            (work / 'case.model').write_text(model.replace('GOAL', goal))
             (work / 'case.cfg').write_text('''common {
  bound = %d
- time-bound = 2
+ time-bound = %s
  time-horizon = %s
  threshold = 0
  solver = "%s"
@@ -248,7 +250,7 @@ class TimeHorizonIntegrationTest(unittest.TestCase):
  path-strategy = "%s"
  smt-preprocess = "%s"
  solver-batch-size = 2
-}''' % (bound, horizon, backend, str(two_step).lower(), path, str(preprocess).lower()))
+}''' % (bound, time_bound, horizon, backend, str(two_step).lower(), path, str(preprocess).lower()))
             wrapper = AUDIT if audit else 'from stlmc.cli.mc import main; raise SystemExit(main())'
             environment = dict(os.environ, PYTHONPATH=str(ROOT / 'src'),
                                STLMC_DISABLE_UPDATE_CHECK='1', OPENBLAS_NUM_THREADS='1',
@@ -277,6 +279,39 @@ class TimeHorizonIntegrationTest(unittest.TestCase):
                         with self.subTest(backend=backend, two_step=two_step, path=path, reach=reach):
                             self.assertEqual(self.run_case(backend, two_step, reach, path),
                                              ('reachable' if reach else 'violated', 1))
+
+    def test_reach_counts_continuations_with_and_without_model_jumps(self):
+        flowing = MODEL.replace("[0, 3]", "[0, 40]").replace("x <= 3", "x <= 40")
+        flowing = flowing.replace("true => (x' = x);", "")
+        accepting = """
+int modeId;
+[0, 40] x;
+{ mode: modeId = 0;
+  inv: x <= 30;
+  flow: x(t) = x(0) + t;
+  jump: x = 30 => (and (modeId' = 1) (x' = x));
+}
+{ mode: modeId = 1;
+  inv: x <= 40;
+  flow: x(t) = x(0) + t;
+  jump:
+}
+init: modeId = 0; x = 0;
+goal: GOAL;
+"""
+        for two_step in (False, True):
+            for path in ('symbolic', 'explicit'):
+                for model, goal, bound, expected in (
+                    (flowing, 'reach (x >= 30)', 0, ('unreachable', 0)),
+                    (flowing, 'reach (x >= 30)', 1, ('reachable', 1)),
+                    (accepting, 'reach (modeId = 1)', 1, ('unreachable', 1)),
+                    (accepting, 'reach (modeId = 1)', 2, ('reachable', 2)),
+                ):
+                    with self.subTest(two_step=two_step, path=path, goal=goal, bound=bound):
+                        self.assertEqual(self.run_case(
+                            'z3', two_step, True, path, horizon=20, bound=bound,
+                            model=model, goal=goal, time_bound=40,
+                        ), expected)
 
     def test_bound_zero_is_excluded_only_by_horizon(self):
         for backend in ('z3', 'yices', 'cvc5'):

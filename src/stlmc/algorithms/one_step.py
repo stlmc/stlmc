@@ -71,7 +71,7 @@ class OneStepAlgorithm(Algorithm):
         )
         static_learner.generate_learned_clause(bound, delta)
 
-        # The STL bound covers mode changes and proposition variable points.
+        # The bound covers declared jumps and identity continuations.
         # Bound 0 still contains one continuous segment.
         for b in range(0, int(bound) + 1):
             raise_if_interrupted()

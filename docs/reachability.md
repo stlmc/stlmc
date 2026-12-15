@@ -1,13 +1,15 @@
 # Reachability
 
-STLMC treats a reachability bound as the maximum number of jumps.
-Bound zero therefore checks the initial continuous segment, and bound `k`
-checks paths containing at most `k` jumps. The search stops at the first bound
-that contains a witness.
+STLmc counts each boundary between continuous segments against the
+reachability bound. A boundary can be a declared jump or a continuation that
+keeps the same mode and state. Bound zero checks one continuous segment.
+The search stops at the first bound that contains a witness.
 
-`time-horizon` limits the duration of each continuous segment for every solver
-backend. Reachability segments are separated by jumps. Unlike STL's fixed-end
-time window, a reachability witness may finish before `time-bound`.
+`time-horizon` caps each continuous segment for every solver backend.
+A 30-second flow with a 20-second cap needs at least one continuation. If the
+goal also requires a jump after that flow, the path needs at least two
+boundaries. Unlike STL's fixed-end time window, a reachability witness may
+finish before `time-bound`.
 
 ## Writing a query
 
@@ -55,7 +57,7 @@ the two-step abstraction/refinement algorithm.
 
 The final status is one of:
 
-- `reachable at bound k`: a witness was found with `k` jumps;
+- `reachable at bound k`: a witness was found with `k` segment boundaries;
 - `unreachable up to bound k`: no witness exists within the checked bounds;
 - `unknown up to bound k`: a solver could not decide one of the checks.
 

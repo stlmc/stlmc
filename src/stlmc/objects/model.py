@@ -88,6 +88,15 @@ class StlMC(Model):
         self.modules = modules
         self.init = init
         self.next_str = "##$%^&$%^&##'"
+        self._next_variables = {
+            variable: type(variable)(variable.id + self.next_str)
+            for variable in (*mode_var_dict.values(), *range_dict)
+        }
+        # Both encodings use this identity relation to subdivide a flow.
+        # It stays separate from the model-declared jump lists.
+        self._variable_point_transition = And([
+            Eq(next_variable, variable) for variable, next_variable in self._next_variables.items()
+        ])
         self.is_stl_reach = False
         self.init_mode = init_mode
 
@@ -251,11 +260,21 @@ class StlMC(Model):
             index += 1
         return invariant_children, track_dict
 
+    def _jump_substitution(self, bound):
+        mapping = make_dict(bound, self.mode_var_dict, self.range_dict, self.const_dict, "_t")
+        next_values = make_dict(bound + 1, self.mode_var_dict, self.range_dict, {}, "_0")
+        mapping.update({
+            next_variable: next_values[variable]
+            for variable, next_variable in self._next_variables.items()
+        })
+        return mapping
+
     def make_jump_consts(self, bound):
 
         all_jumps = list()
         track_dict = dict()
-        substitute_dict = make_dict(bound, self.mode_var_dict, self.range_dict, self.const_dict, "_t")
+        substitute_dict = self._jump_substitution(bound)
+        continuation = self.keep_state(bound)
 
         for module_index, mode_module in enumerate(self.modules):
             jump_sub_children = list()
@@ -268,41 +287,16 @@ class StlMC(Model):
                     # A reset can be a single equality (or another Boolean
                     # formula). Only conjunctions may be flattened here.
                     jump_flat.append(jump_post)
-                jump_sub_children.append(And(jump_flat))
+                jump_sub_children.append(substitution(And(jump_flat), substitute_dict))
 
-            # An STL variable point splits a flow without changing the mode or
-            # state. It is an encoding transition, not a model-declared jump.
-            variable_point_transition_children = list()
-            op_dict = {'bool': Bool, 'int': Int, 'real': Real}
+            jump_sub_children.append(continuation)
 
-            for mode_var_id in self.mode_var_dict:
-                mode_var = self.mode_var_dict[mode_var_id]
-                next_var = op_dict[mode_var.type](mode_var_id + self.next_str)
-                variable_point_transition_children.append(Eq(next_var, mode_var))
-
-                # add bounded info
-                substitute_dict[next_var] = op_dict[mode_var.type](mode_var_id + "_" + str(bound + 1))
-
-            for range_var in self.range_dict:
-                next_var = Real(range_var.id + self.next_str)
-                variable_point_transition_children.append(Eq(next_var, range_var))
-
-                # add bounded info
-                substitute_dict[next_var] = Real(range_var.id + "_" + str(bound + 1) + "_0")
-
-            variable_point_transition = And(variable_point_transition_children)
-            if not self.is_stl_reach:
-                jump_sub_children.append(variable_point_transition)
-
-            jumps = list()
-            for jump_index, jump in enumerate(jump_sub_children):
+            for jump_index, jump_const in enumerate(jump_sub_children):
                 # m_{ module index }@jump^{ jump index }_{ bound }
                 track_v = Bool("m_{}@jump^{}_{}".format(module_index, jump_index, bound))
-                jump_const = substitution(jump, substitute_dict)
                 track_dict[track_v] = jump_const
-                jumps.append(jump_const)
 
-            all_jumps.append(Or(jumps))
+            all_jumps.append(Or(jump_sub_children))
         return all_jumps, track_dict
 
     def make_consts(self, bound):
@@ -335,6 +329,14 @@ class StlMC(Model):
         init_const = substitution(self.init, init_dict)
         track_v = Bool("init")
         return init_const, Eq(track_v, init_const)
+
+    def keep_state(self, index):
+        """Constrain an internal boundary without consuming a model jump."""
+        identity = substitution(self._variable_point_transition, self._jump_substitution(index))
+        return And([
+            Eq(Real(f"currentMode_{index}"), Real(f"currentMode_{index + 1}")),
+            *identity.children,
+        ])
 
     def k_step_consts(self, k: int, is_final=False):
         result_child = list()

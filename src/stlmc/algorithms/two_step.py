@@ -163,8 +163,7 @@ class TwoStepAlgorithm(Algorithm):
         # model
         model_consts = []
         rate_equalities: List[Formula] = []
-        # For STL, the bound covers mode changes and variable points.  For a
-        # state reachability goal there are no STL variable points.
+        # Each boundary consumes one slot, including an identity continuation.
         for b in range(0, int(bound) + 1):
             raise_if_interrupted()
             self.runner.reset_progress()

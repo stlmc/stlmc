@@ -6,7 +6,7 @@ STLmc performs bounded exploration. For STL queries, `bound` counts mode
 changes and STL variable points, not just physical jumps. A variable point
 splits a flow to represent a change in a temporal subformula's truth value.
 An otherwise valid physical trace may require a larger partition bound before
-the encoding can represent it. Reachability bounds count jumps instead.
+the encoding can represent it. Reachability bounds count declared jumps and same-mode continuations.
 
 `time-bound` is the modeled global time limit. `time-horizon` limits each
 continuous segment and defaults to `time-bound`. Neither is a wall-clock

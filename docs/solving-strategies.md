@@ -6,8 +6,9 @@ choices are independent and are composed by the model-checking algorithm.
 For STL model checking, `bound` limits the combined number of mode changes and
 STL variable points. A variable point splits a continuous trajectory when a
 subformula changes truth value. `time-horizon` limits the duration of every
-continuous segment separated by a mode change or variable point. For a state
-reachability query there are no STL variable points, so `bound` limits jumps.
+continuous segment. In a state reachability query, a same-mode continuation
+can split a flow to satisfy this cap and consumes one bound slot, as does
+each declared jump.
 The segment duration limit is a common arithmetic constraint for every
 solver. Both scenario generation and final refinement retain it; unsat-core
 generalization cannot remove it from the final query.
@@ -45,9 +46,8 @@ disjunctions. This is the default.
 `path-strategy = "explicit"` enumerates exact hybrid-automaton transition paths
 before continuous solving. A path records selected transitions, not only its
 sequence of modes, so multiple jumps between the same modes remain distinct.
-For normal STL model checking, explicit enumeration includes steady
-transitions used for STL variable points. Reachability omits those steady
-transitions.
+Explicit enumeration includes same-mode continuations for both STL and
+reachability queries.
 
 Both path strategies support both solving engines:
 

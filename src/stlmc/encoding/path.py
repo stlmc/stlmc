@@ -34,7 +34,7 @@ class SymbolicPathProvider(PathProvider):
 
 
 class ExplicitPathProvider(PathProvider):
-    """Enumerate exact transition paths, including STL steady transitions."""
+    """Enumerate declared and same-mode continuation transitions."""
 
     name = "explicit"
 
@@ -53,10 +53,8 @@ class ExplicitPathProvider(PathProvider):
                 for candidate_target in targets
             )
 
-        # Normal STL encoding permits a steady transition at a variable point.
-        # Reachability encoding intentionally omits it.
-        if not model.is_gen_reach_condition():
-            result.append(TransitionChoice(source, len(transitions), source))
+        # An internal segment boundary consumes a slot in both encodings.
+        result.append(TransitionChoice(source, len(transitions), source))
         return result
 
     def _enumerate(self, model: StlMC, bound: int):

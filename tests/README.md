@@ -299,9 +299,9 @@ not the original artifact's verification scope; see the
 by these goal revisions. Passing the revised cases alone is not a full-suite
 validation claim.
 
-For reachability cases, the expected bound is the number of jumps and
-starts at zero. For STL cases, it also includes STL variable points. Bound
-zero represents one continuous segment with no jump. Both one-step and
+For reachability cases, the expected bound counts declared jumps and
+same-mode continuations. STL cases also count the boundaries at variable
+points. Bound zero represents one continuous segment. Both one-step and
 two-step algorithms use this convention.
 
 Execution logs are written to `artifact-logs/` by default. Violated cases also

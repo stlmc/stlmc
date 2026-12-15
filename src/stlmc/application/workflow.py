@@ -144,7 +144,7 @@ class GoalExecutor:
             prepared.file_name, label, options.solver, algorithm_name,
             options.two_step and options.parallel, options.parallel_core,
             options.bound,
-            "mode changes" if is_reach else "mode changes + STL variable points",
+            "jumps + continuations" if is_reach else "mode changes + STL variable points",
             options.time_bound, options.threshold,
             "reachability goal" if is_reach else "negated goal (counterexample search)",
         )
