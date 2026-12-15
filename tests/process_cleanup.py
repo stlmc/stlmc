@@ -8,9 +8,9 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from stlmc.execution.runner import ParallelAlgRunner
+from stlmc.execution.runner import NormalRunner, ParallelAlgRunner
 from stlmc.execution.progress import ProgressTracker
-from stlmc.solver.abstract_solver import JobSolver, SolveResult, SolverJob, ThreadWorker
+from stlmc.solver.abstract_solver import JobSolver, SolveResult, SolverJob, SolverStatus, ThreadWorker
 
 
 class FakeClock:
@@ -268,6 +268,110 @@ with patch('stlmc.update_check.notify_if_outdated'), patch(
         self.assertTrue(worker.terminated)
         self.assertTrue(worker.killed)
         self.assertFalse(runner.procs)
+
+
+class TimingProbeSolver(JobSolver):
+    def __init__(self, probes):
+        super().__init__()
+        self.probes = iter(probes)
+        self.calls = []
+        self.originals = []
+
+    def solve(self, all_consts=None, timeout=None, query_name=""):
+        self.calls.append((all_consts, timeout, query_name))
+        if timeout is not None:
+            return next(self.probes)
+        return SolveResult(SolverStatus.UNSAT, None)
+
+    def submit(self, const, on_complete=None, query_name=""):
+        job = SolverJob(on_complete)
+        self.originals.append((const, query_name, job))
+        return job
+
+
+class TestTimingProbeRunner(unittest.TestCase):
+    def test_serial_probe_status_and_exact_fallback(self):
+        for status in (SolverStatus.UNSAT, SolverStatus.UNKNOWN, SolverStatus.SAT):
+            with self.subTest(status=status):
+                runner = NormalRunner()
+                solver = TimingProbeSolver([SolveResult(status, "probe model", error="probe")])
+                original, probe = object(), object()
+                runner.set_debug("candidate")
+                runner.set_scenario("S", 3)
+                runner.run(solver, original, timing_probe=probe)
+                won = status is SolverStatus.SAT
+                self.assertEqual(runner.check_sat(), (won, "probe model" if won else None))
+                expected = [(probe, 2.0, "candidate_timing")]
+                if not won:
+                    expected.append((original, None, "candidate"))
+                self.assertEqual(solver.calls, expected)
+                self.assertFalse(runner.had_unknown)
+                self.assertEqual((runner.submitted_scenarios, runner.completed_scenarios), (3, 3))
+
+    def test_parallel_reserves_slot_and_drains_originals_with_metadata(self):
+        solver = TimingProbeSolver([
+            SolveResult(SolverStatus.UNKNOWN, None, error="timed out"),
+            SolveResult(SolverStatus.UNSAT, None),
+        ])
+        runner = ParallelAlgRunner(2, timing_probes=True)
+        originals = [object(), object()]
+        for index, original in enumerate(originals):
+            runner.set_debug(f"query{index}")
+            runner.set_scenario(f"S{index}", index + 2)
+            runner.run(solver, original, timing_probe=object())
+            self.assertEqual(runner.check_sat(), (False, None))
+        self.assertEqual(len(solver.calls), 2)
+        self.assertEqual(len(solver.originals), 1)
+        self.assertEqual(solver.originals[0][:2], (originals[0], "query0"))
+        solver.originals[0][2].complete(SolveResult(SolverStatus.UNSAT, None))
+        self.assertEqual(runner.check_sat(), (False, None))
+        self.assertEqual(solver.originals[1][:2], (originals[1], "query1"))
+        self.assertEqual(solver.originals[1][2].scenario, "S1")
+        solver.originals[1][2].complete(SolveResult(SolverStatus.SAT, "fallback model"))
+        self.assertEqual(runner.wait_and_check_sat(), (True, "fallback model"))
+        self.assertEqual(runner.winning_scenario, "S1")
+        self.assertEqual((runner.submitted_scenarios, runner.completed_scenarios), (5, 5))
+        self.assertFalse(runner.had_unknown)
+        self.assertFalse(runner.unknown_errors)
+
+    def test_parallel_bound_drain_releases_probe_slot(self):
+        class CompleteInSecondSlot(TimingProbeSolver):
+            def submit(self, const, on_complete=None, query_name=""):
+                job = super().submit(const, on_complete, query_name)
+                if len(self.originals) == 2:
+                    for _, _, active in self.originals:
+                        active.complete(SolveResult(SolverStatus.UNSAT, None))
+                return job
+
+        solver = CompleteInSecondSlot([])
+        runner = ParallelAlgRunner(2, timing_probes=True)
+        runner.run(solver, object())
+        runner.run(solver, object())
+        self.assertEqual(len(solver.originals), 1)
+        self.assertEqual(runner.wait_and_check_sat(), (False, None))
+        self.assertEqual(len(solver.originals), 2)
+        self.assertEqual(runner.completed_scenarios, 2)
+
+    def test_parallel_probe_winner_cancels_live_and_queued_originals(self):
+        solver = TimingProbeSolver([
+            SolveResult(SolverStatus.UNSAT, None),
+            SolveResult(SolverStatus.UNKNOWN, None),
+            SolveResult(SolverStatus.SAT, "probe model"),
+        ])
+        runner = ParallelAlgRunner(2, timing_probes=True)
+        for index in range(3):
+            runner.set_scenario(f"S{index}")
+            runner.run(solver, object(), timing_probe=object())
+        self.assertEqual(len(solver.originals), 1)
+        worker = solver.originals[0][2]
+        with mock.patch("stlmc.execution.runner.terminate_workers", return_value=[worker]) as terminate:
+            self.assertEqual(runner.check_sat(), (True, "probe model"))
+            terminate.assert_called_once()
+        self.assertFalse(runner.procs)
+        self.assertEqual(runner.wait_and_check_sat(), (False, None))
+        self.assertEqual(len(solver.originals), 1)
+        self.assertEqual(runner.winning_scenario, "S2")
+        self.assertEqual((runner.submitted_scenarios, runner.completed_scenarios), (2, 1))
 
 
 if __name__ == "__main__":

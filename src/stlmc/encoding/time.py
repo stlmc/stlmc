@@ -1,6 +1,10 @@
 import math
 
-from ..constraints.constraints import And, Eq, Geq, Leq, Lt, Real, RealVal, Sub
+from ..constraints.constraints import (
+    Add, And, Div, Eq, Geq, IntVal, Leq, Lt, Mul, Neg, Ode, Real, RealVal, Sub,
+)
+from ..constraints.substitution import substitution
+from ..exceptions import NotSupportedError
 
 
 def segment_duration_bounds(bound, time_horizon):
@@ -23,6 +27,68 @@ def segment_duration_bounds(bound, time_horizon):
             Leq(duration, RealVal(str(horizon))),
         ])
     return And(children)
+
+
+def _is_rational_arithmetic(expression):
+    if isinstance(expression, (IntVal, RealVal)):
+        return True
+    if isinstance(expression, Neg):
+        return _is_rational_arithmetic(expression.child)
+    if isinstance(expression, (Add, Sub, Mul, Div)):
+        return (_is_rational_arithmetic(expression.left)
+                and _is_rational_arithmetic(expression.right))
+    return False
+
+
+def uniform_constant_rates(modules, constants):
+    """Return exact rates for variables with the same constant ODE in every mode."""
+    from sympy import Rational
+    from ..constraints.sympy_expression import SympyExpression
+
+    context = SympyExpression()
+    common = None
+    for module in modules:
+        dynamics = module.get("flow")
+        if not isinstance(dynamics, Ode):
+            return {}
+        size = len(dynamics.vars)
+        if len(dynamics.exps) != size or len(set(dynamics.vars)) != size:
+            return {}
+        rates = {}
+        for variable, expression in zip(dynamics.vars, dynamics.exps):
+            expression = substitution(expression, constants)
+            if not _is_rational_arithmetic(expression):
+                continue
+            try:
+                rate = context.to_sympy(expression)
+            except NotSupportedError:
+                continue
+            if isinstance(rate, Rational):
+                rates[variable] = rate
+        if common is None:
+            common = rates
+        else:
+            common = {variable: rate for variable, rate in common.items()
+                      if rates.get(variable) == rate}
+        if not common:
+            return {}
+    representable = {}
+    for variable, rate in (common or {}).items():
+        try:
+            representable[variable] = context.from_sympy(rate)
+        except (ValueError, OverflowError):
+            continue
+    return representable
+
+
+def constant_rate_segment_equalities(rates, bound):
+    """Give necessary endpoint equalities for one continuous segment."""
+    duration = Sub(Real("tau_{}".format(bound + 1)), Real("tau_{}".format(bound)))
+    return And([
+        Eq(Real("{}_{}_t".format(variable.id, bound)),
+           Add(Real("{}_{}_0".format(variable.id, bound)), Mul(rate, duration)))
+        for variable, rate in rates.items()
+    ])
 
 
 def make_time_const(bound, time_bound, flag):

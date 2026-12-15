@@ -1,6 +1,7 @@
 import signal
 import threading
 from abc import ABC, abstractmethod
+from collections import deque
 from queue import Empty, Queue
 from typing import Dict, Set
 
@@ -13,6 +14,9 @@ from ..utils.interrupt import raise_if_interrupted
 from ..utils.print import Printer
 from .cleanup import terminate_workers
 from .progress import ProgressTracker
+
+
+_TIMING_PROBE_TIMEOUT = 2.0
 
 
 class Algorithm(ABC):
@@ -31,7 +35,7 @@ class AlgorithmRunner(ABC):
         self.progress = ProgressTracker()
 
     @abstractmethod
-    def run(self, solver: JobSolver, const: Formula):
+    def run(self, solver: JobSolver, const: Formula, *, timing_probe=None):
         pass
 
     @abstractmethod
@@ -129,32 +133,54 @@ class ParallelAlgRunner(AlgorithmRunner):
             self.unknown_errors.append(metadata[1])
         return result, model, proc_id
 
-    def check_sat(self):
-        try:
-            result, model, proc_id = self._unpack_result(self.main_queue.get_nowait())
-        except Empty:
-            # no counterexample or unknown
-            return False, None
-        else:
-            self.increase_counter()
-            scenario = self._scenario_for_process(proc_id)
-            # print(result)
-            if result == SolverStatus.SAT:
-                self.winning_scenario = scenario
-                self.kill_all()
-                return True, model
-            else:
-                if result == SolverStatus.UNKNOWN:
-                    self.had_unknown = True
-                procs = self.procs.copy()
-                for proc in procs:
-                    if id(proc) == proc_id:
-                        self.procs.discard(proc)
-                return False, None
+    def _consume_result(self, message, progress=None):
+        result, model, proc_id = self._unpack_result(message)
+        self.increase_counter()
+        if result == SolverStatus.SAT:
+            self.winning_scenario = self._scenario_for_process(proc_id)
+            if progress is not None:
+                progress(self.number)
+            self.kill_all()
+            return True, model
+        if result == SolverStatus.UNKNOWN:
+            self.had_unknown = True
+        for proc in tuple(self.procs):
+            if id(proc) == proc_id:
+                self.procs.discard(proc)
+        if progress is not None:
+            progress(self.number)
+        return False, None
 
-    def __init__(self, max_procs: int):
+    def _consume_probe_winner(self, progress=None):
+        result = self._probe_winner
+        self._probe_winner = None
+        self.increase_counter()
+        if progress is not None:
+            progress(self.number)
+        self.kill_all()
+        return True, result.assignment
+
+    def check_sat(self):
+        if self._probe_winner is not None:
+            return self._consume_probe_winner()
+        try:
+            message = self.main_queue.get_nowait()
+        except Empty:
+            return False, None
+        result = self._consume_result(message)
+        if not result[0] and self._pending:
+            self._fill_pending(self._max_procs - 1)
+        return result
+
+    def __init__(self, max_procs: int, *, timing_probes=False):
         super().__init__()
         assert max_procs > 0
+        if timing_probes and max_procs < 2:
+            raise ValueError("parallel timing probes need at least two workers")
+        self._max_procs = max_procs
+        self._timing_probes = timing_probes
+        self._pending = deque()
+        self._probe_winner = None
         self.procs: Set[object] = set()
         self.sema = threading.Semaphore(max_procs)
         self.time = 0.0
@@ -172,7 +198,6 @@ class ParallelAlgRunner(AlgorithmRunner):
         self.current_scenario_count = 1
         self.reset_progress()
 
-
     def set_debug(self, msg: str):
         self.debug_name = msg
 
@@ -186,9 +211,35 @@ class ParallelAlgRunner(AlgorithmRunner):
     def increase_counter(self):
         self.number += 1
 
-    def run(self, solver: JobSolver, const: Formula):
+    def run(self, solver: JobSolver, const: Formula, *, timing_probe=None):
         assert isinstance(solver, JobSolver)
+        job = (solver, const, self.debug_name, self.current_scenario,
+               self.current_scenario_count)
+        if not self._timing_probes:
+            self._submit(*job)
+            return
 
+        if timing_probe is not None:
+            probe = solver.solve(timing_probe, timeout=_TIMING_PROBE_TIMEOUT,
+                                 query_name=f"{self.debug_name}_timing")
+            if probe.status is SolverStatus.SAT:
+                self.time += probe.elapsed
+                self.winning_scenario = self.current_scenario
+                self.progress.job_submitted(self.current_scenario_count)
+                self.progress.job_completed(self.current_scenario_count)
+                self._probe_winner = probe
+                return
+
+        # An inconclusive probe leaves the original query eligible. During
+        # enumeration it can use any slot except the next probe's slot.
+        self._pending.append(job)
+        self._fill_pending(self._max_procs - 1)
+
+    def _fill_pending(self, capacity):
+        while self._pending and len(self.procs) < capacity:
+            self._submit(*self._pending.popleft())
+
+    def _submit(self, solver, const, query_name, scenario, scenario_count):
         while not self.sema.acquire(timeout=0.1):
             raise_if_interrupted()
         raise_if_interrupted()
@@ -213,21 +264,23 @@ class ParallelAlgRunner(AlgorithmRunner):
                         self.sema.release()
 
                 proc = solver.submit(
-                    const, on_complete=completed, query_name=self.debug_name
+                    const, on_complete=completed, query_name=query_name
                 )
             except Exception:
                 self.sema.release()
                 raise
-            proc.scenario = self.current_scenario
-            proc.scenario_count = self.current_scenario_count
+            proc.scenario = scenario
+            proc.scenario_count = scenario_count
             self.procs.add(proc)
-            self.progress.job_submitted(self.current_scenario_count)
+            self.progress.job_submitted(scenario_count)
         finally:
             if previous_mask is not None:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
     def kill_all(self):
+        self._pending.clear()
+        self._probe_winner = None
         stopped_workers = terminate_workers(self.procs, self.cleanup_timeout)
 
         while True:
@@ -238,40 +291,35 @@ class ParallelAlgRunner(AlgorithmRunner):
         self.procs.difference_update(stopped_workers)
 
     def wait_and_check_sat(self, progress=None):
-        while len(self.procs) > 0:
+        if self._probe_winner is not None:
+            return self._consume_probe_winner(progress)
+        self._fill_pending(self._max_procs)
+        while self.procs:
             try:
                 message = self.main_queue.get(timeout=0.1)
             except Empty:
                 raise_if_interrupted()
                 continue
-            else:
-                result, model, proc_id = self._unpack_result(message)
-                self.increase_counter()
-                scenario = self._scenario_for_process(proc_id)
-                if result == SolverStatus.SAT:
-                    self.winning_scenario = scenario
-                    if progress is not None:
-                        progress(self.number)
-                    self.kill_all()
-                    return True, model
-                else:
-                    if result == SolverStatus.UNKNOWN:
-                        self.had_unknown = True
-                    procs = self.procs.copy()
-                    for proc in procs:
-                        if id(proc) == proc_id:
-                            self.procs.discard(proc)
-                    if progress is not None:
-                        progress(self.number)
+            result = self._consume_result(message, progress)
+            if result[0]:
+                return result
+            self._fill_pending(self._max_procs)
         return False, None
 
 
 class NormalRunner(AlgorithmRunner):
     def check_sat(self):
         assert self.solver is not None and self.const is not None
-        solve_result = self.solver.solve(
-            self.const, query_name=self.debug_name
-        )
+        solve_result = None
+        if self.timing_probe is not None:
+            solve_result = self.solver.solve(
+                self.timing_probe, timeout=_TIMING_PROBE_TIMEOUT,
+                query_name=f"{self.debug_name}_timing",
+            )
+        if solve_result is None or solve_result.status is not SolverStatus.SAT:
+            solve_result = self.solver.solve(
+                self.const, query_name=self.debug_name
+            )
         is_true = solve_result.status is SolverStatus.SAT
         self.had_unknown = self.had_unknown or solve_result.status is SolverStatus.UNKNOWN
 
@@ -282,6 +330,7 @@ class NormalRunner(AlgorithmRunner):
         self.time = solve_result.elapsed
         self.solver = None
         self.const = None
+        self.timing_probe = None
         self.number = 0
         self.progress.job_completed(self.current_scenario_count)
         return is_true, model
@@ -292,6 +341,7 @@ class NormalRunner(AlgorithmRunner):
         self.main_queue: Queue = Queue()
         self.solver = None
         self.const = None
+        self.timing_probe = None
         self.number = 0
         self.had_unknown = False
         self.current_scenario = None
@@ -312,11 +362,12 @@ class NormalRunner(AlgorithmRunner):
     def increase_counter(self):
         self.number += 1
 
-    def run(self, solver: JobSolver, const: Formula):
+    def run(self, solver: JobSolver, const: Formula, *, timing_probe=None):
         assert isinstance(solver, JobSolver)
 
         self.solver = solver
         self.const = const
+        self.timing_probe = timing_probe
         self.progress.job_submitted(self.current_scenario_count)
 
     def kill_all(self):

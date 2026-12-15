@@ -1,5 +1,5 @@
 import time
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from ..constraints.constraints import (
     And, Bool, BoolVal, Eq, Formula, Not,
@@ -10,7 +10,7 @@ from ..constraints.substitution import substitution
 from ..execution.runner import Algorithm, NormalRunner, ParallelAlgRunner
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal, ReachGoal
-from ..objects.model import Model
+from ..objects.model import Model, StlMC
 from ..solver.abstract_solver import JobSolver, SolverStatus
 from ..utils.print import Printer
 from ..utils.interrupt import raise_if_interrupted
@@ -24,7 +24,9 @@ from ..encoding.fully_stable_stl import (
     symbolic_goal,
 )
 from ..encoding.path import PathProvider, SymbolicPathProvider
-from ..encoding.time import segment_duration_bounds
+from ..encoding.time import (
+    constant_rate_segment_equalities, segment_duration_bounds, uniform_constant_rates,
+)
 from ..encoding.symbolic_discrete import (
     chi, formula_id, reach_time_ordering, rho, symbolic_inf, symbolic_sup,
     time_ordering,
@@ -97,22 +99,25 @@ class TwoStepAlgorithm(Algorithm):
         if self.runner is not None:
             self.runner.kill_all()
 
-        if options.parallel:
-            self.runner = ParallelAlgRunner(core)
-        else:
-            self.runner = NormalRunner()
-
-        assert self.runner is not None
-
         self.clear()
         model.boolean_abstract.clear()
+        is_reach = isinstance(goal, ReachGoal)
+        rates = (uniform_constant_rates(model.modules, model.const_dict)
+                 if is_reach and is_generalized and isinstance(model, StlMC) else {})
+        timing_probes = (
+            bool(rates) and options.solver == "dreal" and options.time_horizon > 0
+            and callable(getattr(self.scenario_solver, "propose_reach_times", None))
+        )
+        if options.parallel and (core > 1 or not timing_probes):
+            self.runner = ParallelAlgRunner(core, timing_probes=timing_probes)
+        else:
+            self.runner = NormalRunner()
 
         finished_bound = bound
 
         # depth = int(bound) * 2
         tau_max = float(time_bound)
 
-        is_reach = isinstance(goal, ReachGoal)
         if is_reach:
             model.gen_reach_condition()
         else:
@@ -157,6 +162,7 @@ class TwoStepAlgorithm(Algorithm):
 
         # model
         model_consts = []
+        rate_equalities: List[Formula] = []
         # For STL, the bound covers mode changes and variable points.  For a
         # state reachability goal there are no STL variable points.
         for b in range(0, int(bound) + 1):
@@ -171,6 +177,13 @@ class TwoStepAlgorithm(Algorithm):
             model_f_k, _ = model.k_step_consts(b)
             model_f_k_final, _ = model.k_step_consts(b, is_final=True)
             model_consts.append(model_f_k)
+            if rates:
+                # Necessary on every extension of this prefix. Keep these out
+                # of clause_set, the core solver, and concrete refinements.
+                equalities = constant_rate_segment_equalities(rates, b)
+                self.scenario_solver.add(equalities)
+                if timing_probes:
+                    rate_equalities.append(equalities)
 
             if not is_reach:
                 # corresponding stl depth
@@ -212,6 +225,12 @@ class TwoStepAlgorithm(Algorithm):
             total_size += size_of_tree(partition_const)
 
             path_candidates = self.path_provider.candidates(model, b)
+            timing_context = None
+            if timing_probes:
+                timing_context = (
+                    options.time_horizon,
+                    And([initial_model_f, time_order_const, *rate_equalities]),
+                )
             bound_scenarios = 0
             for path_offset, path_candidate in enumerate(path_candidates):
                 is_last_path = path_offset == len(path_candidates) - 1
@@ -226,6 +245,7 @@ class TwoStepAlgorithm(Algorithm):
                     is_generalized=is_generalized,
                     smt_preprocess=smt_preprocess,
                     duration_const=duration_const,
+                    timing_context=timing_context,
                 )
                 total_time += scenario_time
                 bound_scenarios += self.last_scenario_count
@@ -292,7 +312,8 @@ class TwoStepAlgorithm(Algorithm):
                        finalize_bound=True,
                        is_generalized=True,
                        smt_preprocess=False,
-                       duration_const=None):
+                       duration_const=None,
+                       timing_context: Optional[Tuple[float, Formula]] = None):
         total_time = 0.0
         if duration_const is None:
             duration_const = BoolVal("True")
@@ -353,6 +374,7 @@ class TwoStepAlgorithm(Algorithm):
         counter = 0
         submitted = 0
         pending_candidates: List[Tuple[Formula, Formula]] = []
+        pending_probes: List[Tuple[Formula, Formula]] = []
         pending_scenarios: List[int] = []
         def submit_pending_batch():
             nonlocal submitted
@@ -373,15 +395,21 @@ class TwoStepAlgorithm(Algorithm):
             batch_candidates = list(pending_candidates)
             # Keep Psi_PAR and complete matching once around the candidate
             # disjunction, independent of which literals survive each core.
+            shared_const = And([partition_const, full_matching])
             batch_formula = partitioned_candidate_batch_formula(
-                batch_candidates, And([partition_const, full_matching])
+                batch_candidates, shared_const
+            )
+            timing_probe = (
+                partitioned_candidate_batch_formula(pending_probes, shared_const)
+                if pending_probes else None
             )
             batch_scenario_count = len(pending_candidates)
             self.runner.set_scenario(scenario_label, batch_scenario_count)
             pending_candidates.clear()
+            pending_probes.clear()
             pending_scenarios.clear()
 
-            self.runner.run(smt_solver, batch_formula)
+            self.runner.run(smt_solver, batch_formula, timing_probe=timing_probe)
             submitted += batch_scenario_count
             runner_result, runner_model = self.runner.check_sat()
             printer.scenario_progress(bound, **self.runner.progress_snapshot())
@@ -521,6 +549,18 @@ class TwoStepAlgorithm(Algorithm):
                         )
 
                     pending_candidates.append((common_part, scenario_part))
+                    if timing_context is not None:
+                        time_horizon, time_base = timing_context
+                        # Optimize over the algebraic core and the constant-rate
+                        # endpoint equations. dReal checks the full candidate.
+                        pins = self.scenario_solver.propose_reach_times(
+                            bound, time_horizon, And([
+                                time_base, path_const, extra_time_path_const,
+                                stl_final, explicit_path, range_const,
+                            ])
+                        )
+                        if pins is not None:
+                            pending_probes.append((common_part, And([scenario_part, pins])))
                     pending_scenarios.append(counter)
                     self.runner.record_scenario_generated()
                     printer.scenario_progress(bound, **self.runner.progress_snapshot())

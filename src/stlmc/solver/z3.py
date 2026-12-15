@@ -2,6 +2,7 @@ import threading
 import time
 import multiprocessing
 import signal
+from fractions import Fraction
 from functools import singledispatch
 from itertools import count
 from queue import Empty
@@ -10,7 +11,7 @@ from queue import Queue
 import z3
 
 from ..constraints.constraints import (
-    Add, And, Bool, BoolVal, Constraint, Div, Eq, Forall, Geq, Gt,
+    Add, And, Bool, BoolVal, Constraint, Div, Eq, Forall, Formula, Geq, Gt,
     Implies, Int, IntVal, Integral, Leq, Lt, Mul, Neg, Neq, Not, Or, Pow,
     Real, RealVal, Sub, Variable,
 )
@@ -154,6 +155,49 @@ class Z3FormulaSolver(IncrementalFormulaSolver):
         }
         numeric_variables = {v for v in self._variables if isinstance(v, (Int, Real))}
         return model, boolean_values, numeric_variables
+
+    @staticmethod
+    def propose_reach_times(
+        bound: int, time_horizon, timing_const: Formula
+    ) -> Formula | None:
+        """Propose exact grid times for optional native reach validation."""
+        raise_if_interrupted()
+        try:
+            step = Fraction(str(time_horizon)) / 64
+            if bound < 0 or step <= 0:
+                return None
+
+            optimizer = z3.Optimize()
+            optimizer.set(timeout=400)
+            optimizer.add(z3Obj(timing_const))
+
+            endpoints = [Real(f"tau_{index}") for index in range(bound + 2)]
+            ticks = [z3.FreshInt("reach_time_tick") for _ in endpoints]
+            grid_size = z3.RealVal(str(step))
+            optimizer.add(*(z3Obj(tau) == tick * grid_size
+                            for tau, tick in zip(endpoints, ticks)))
+            for left, right in zip(ticks, ticks[1:]):
+                optimizer.add(right > left, right - left <= 64)
+
+            # Positive grid size gives times and ticks the same order.
+            for tick in (ticks[-1], *ticks[:-1]):
+                optimizer.minimize(tick)
+            result = optimizer.check()
+            raise_if_interrupted()
+            if result != z3.sat:
+                return None
+
+            model = optimizer.model()
+            pins = []
+            for tau, tick in zip(endpoints, ticks):
+                time_value = model.eval(tick).as_long() * step
+                value = RealVal(str(time_value.numerator))
+                if time_value.denominator != 1:
+                    value = Div(value, RealVal(str(time_value.denominator)))
+                pins.append(Eq(tau, value))
+            return And(pins)
+        except (NotSupportedError, ValueError, z3.Z3Exception):
+            return None
 
     def track(self, formula, track_id):
         raise_if_interrupted()
