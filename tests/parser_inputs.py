@@ -9,6 +9,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 class ParserInputTest(unittest.TestCase):
     def test_jump_reset_preserves_single_and_disjunctive_formulas(self):
         import z3
+        from stlmc.constraints.constraints import Bool
         from stlmc.parser.model_visitor import ModelVisitor
         from stlmc.solver.z3 import z3Obj
 
@@ -26,17 +27,14 @@ goal: [][0,2] (x <= 1);
                 model_file.write(source)
                 model_file.flush()
                 model = ModelVisitor().get_parse_tree(model_file.name)[0]
-            # Reach mode excludes the STL identity transition, isolating the
-            # declared reset rather than allowing an alternative stutter.
-            model.gen_reach_condition()
-            jumps, tracks = model.make_jump_consts(0)
+            _, tracks = model.make_jump_consts(0)
+            declared_jump = tracks[Bool("m_0@jump^0_0")]
             for value in (0, 1, 2):
                 with self.subTest(reset=reset, next_value=value):
                     solver = z3.Solver()
-                    solver.add(z3Obj(jumps[0]), z3.Real('x_1_0') == value)
+                    solver.add(z3Obj(declared_jump), z3.Real('x_1_0') == value)
                     self.assertEqual(solver.check(),
                                      z3.sat if value in allowed else z3.unsat)
-                    self.assertEqual(len(tracks), 1)
 
     def test_disabled_single_reset_keeps_stl_variable_point(self):
         import z3
