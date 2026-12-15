@@ -418,7 +418,7 @@ def _(const):
 def _(const):
     z3args = [z3Obj(c) for c in const.children]
     if len(z3args) < 1:
-        return z3.BoolVal(True)
+        return z3.BoolVal(False)
     elif len(z3args) < 2:
         return z3args[0]
     else:

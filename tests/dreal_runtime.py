@@ -13,6 +13,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+from stlmc.constraints.constraints import And, Or
+from stlmc.solver.dreal import drealObj
 from stlmc.exceptions import SolverUnavailableError
 from stlmc.solver import dreal_runtime as runtime
 
@@ -24,6 +26,10 @@ OFFICIAL = (0, "dReal v3.16.06.02 (commit official)", "")
 
 
 class DrealRuntimeTest(unittest.TestCase):
+    def test_empty_boolean_smt2_connectives(self):
+        self.assertEqual(drealObj(And([])), "true")
+        self.assertEqual(drealObj(Or([])), "false")
+
     def test_official_known_failure_is_silent_and_caches_immutable_metadata(self):
         with mock.patch.object(runtime, "_run_bounded", side_effect=[OFFICIAL, SAT, SAT]) as run, \
                 warnings.catch_warnings(record=True) as caught:

@@ -127,7 +127,7 @@ class _CVC5Translator:
         if type(const) in multinary:
             children = [self.term(child) for child in const.children]
             if not children:
-                return self.solver.mkBoolean(True)
+                return self.solver.mkBoolean(type(const) is And)
             if len(children) == 1:
                 return children[0]
             return self.solver.mkTerm(multinary[type(const)], *children)

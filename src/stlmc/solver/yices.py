@@ -148,9 +148,8 @@ class _YicesFormulaTranslator:
             return self.variables[formula]
         if isinstance(formula, (And, Or)):
             terms = [self.term(c) for c in formula.children]
-            # Match STLmc's existing empty multinary convention.
             if not terms:
-                return Terms.true()
+                return Terms.true() if isinstance(formula, And) else Terms.false()
             return Terms.yand(terms) if isinstance(formula, And) else Terms.yor(terms)
         if isinstance(formula, (Not, Neg)):
             return (Terms.ynot if isinstance(formula, Not) else Terms.neg)(self.term(formula.child))
@@ -514,7 +513,7 @@ def _(const):
 def _(const):
     yicesargs = [yicesObj(c) for c in const.children]
     if len(yicesargs) < 1:
-        return 'true'
+        return 'false'
     elif len(yicesargs) < 2:
         return yicesargs[0]
     else:

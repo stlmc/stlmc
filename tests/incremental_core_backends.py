@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from stlmc.constraints.constraints import (
-    And, Bool, BoolVal, Div, Eq, Geq, Gt, Int, IntVal, Lt, Not, Real, RealVal,
+    And, Bool, BoolVal, Div, Eq, Geq, Gt, Int, IntVal, Lt, Not, Or, Real, RealVal,
 )
 from stlmc.solver.abstract_solver import SolverStatus
 from stlmc.solver.solver_factory import SolverFactory
@@ -29,6 +29,14 @@ class BackendContract:
         except (SolverUnavailableError, ImportError, OSError) as error:
             self.skipTest(str(error))
         return factory
+
+    def test_empty_boolean_connectives(self):
+        factory = self.factory()
+        for formula, status in ((And([]), SolverStatus.SAT), (Or([]), SolverStatus.UNSAT)):
+            with self.subTest(formula=formula):
+                solver = factory()
+                solver.add(formula)
+                self.assertEqual(solver.check(), status)
 
     def test_exact_model_and_eval(self):
         s = self.factory()()
@@ -234,6 +242,12 @@ class Z3Contract(BackendContract, unittest.TestCase):
 
 class YicesContract(BackendContract, unittest.TestCase):
     backend = "yices"
+
+    def test_empty_boolean_smt2_connectives(self):
+        self.factory()
+        from stlmc.solver.yices import yicesObj
+        self.assertEqual(yicesObj(And([])), "true")
+        self.assertEqual(yicesObj(Or([])), "false")
 
     def test_native_resources_are_released(self):
         import gc

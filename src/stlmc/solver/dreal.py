@@ -598,7 +598,7 @@ def _(const):
 def _(const):
     yicesargs = [drealObj(c) for c in const.children]
     if len(yicesargs) < 1:
-        return 'true'
+        return 'false'
     elif len(yicesargs) < 2:
         return yicesargs[0]
     else:
