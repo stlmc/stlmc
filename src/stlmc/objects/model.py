@@ -1,7 +1,7 @@
 import abc
 
 from ..constraints.constraints import (
-    And, Bool, BoolVal, Eq, Forall, Geq, Gt, Int, Integral, Leq, Lt, Or,
+    And, Bool, BoolVal, Eq, Forall, Geq, Gt, Int, Integral, Leq, Lt, Not, Or,
     Real, RealVal,
 )
 from ..constraints.model_transform import (
@@ -118,6 +118,12 @@ class StlMC(Model):
 
     def reached_at(self, bound):
         return Bool("{}_{}".format(self._reached.id, bound))
+
+    def declared_jump_to(self, bound):
+        """Identify a declared jump into a reachability state."""
+        if self._reach_target is not None and bound > 0:
+            return Bool(f"reach@jump_{bound}")
+        return None
 
     def _reach_observer_update(self, bound):
         # The destination is the observed state on both declared jumps and
@@ -275,12 +281,16 @@ class StlMC(Model):
         track_dict = dict()
         substitute_dict = self._jump_substitution(bound)
         continuation = self.keep_state(bound)
+        declared_jump = self.declared_jump_to(bound + 1)
+        if declared_jump is not None:
+            continuation = And([continuation, Not(declared_jump)])
+        jump_selection = [] if declared_jump is None else [declared_jump]
 
         for module_index, mode_module in enumerate(self.modules):
             jump_sub_children = list()
 
             for jump_pre, jump_post, _ in module_transitions(mode_module):
-                jump_flat = [jump_pre]
+                jump_flat = [jump_pre, *jump_selection]
                 if isinstance(jump_post, And):
                     jump_flat.extend(jump_post.children)
                 else:
@@ -338,6 +348,22 @@ class StlMC(Model):
             *identity.children,
         ])
 
+    def _reach_terminal_state(self, bound, mode_consts):
+        start_values = make_dict(
+            bound, self.mode_var_dict, self.range_dict, self.const_dict, "_0",
+        )
+        end_values = make_dict(bound, {}, self.range_dict, {}, "_t")
+        modes = [
+            And([mode, substitution(module["inv"], start_values)])
+            for mode, module in zip(mode_consts, self.modules)
+        ]
+        # Witnesses store a pair of endpoint assignments at every index.
+        # For the terminal observation both endpoints denote the same state.
+        return And([
+            Or(modes),
+            *(Eq(end_values[variable], start_values[variable]) for variable in self.range_dict),
+        ])
+
     def k_step_consts(self, k: int, is_final=False):
         result_child = list()
         track_dict = dict()
@@ -349,6 +375,11 @@ class StlMC(Model):
         mode_consts, mode_track_dict = self.make_mode_consts(k)
         track_dict.update(mode_track_dict)
 
+        if is_final and self._reach_target is not None:
+            result_child.append(self._reach_terminal_state(k, mode_consts))
+            track_const = And([Eq(variable, value) for variable, value in track_dict.items()])
+            return And(result_child), track_const
+
         flow_consts, integral_object_list = self.make_flow_consts(k)
         inv_consts, inv_track_dict = self.make_invariant_consts(k, integral_object_list)
         track_dict.update(inv_track_dict)
@@ -358,7 +389,7 @@ class StlMC(Model):
             jump_consts, jump_track_dict = self.make_jump_consts(k)
             track_dict.update(jump_track_dict)
             if self._reach_target is not None:
-                result_child.append(self._reach_observer_update(k))
+                result_child.extend([Not(self.reached_at(k)), self._reach_observer_update(k)])
 
         module_consts_children = list()
         for module_index, _ in enumerate(self.modules):

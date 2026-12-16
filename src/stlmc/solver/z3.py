@@ -176,8 +176,9 @@ class Z3FormulaSolver(IncrementalFormulaSolver):
             grid_size = z3.RealVal(str(step))
             optimizer.add(*(z3Obj(tau) == tick * grid_size
                             for tau, tick in zip(endpoints, ticks)))
-            for left, right in zip(ticks, ticks[1:]):
+            for left, right in zip(ticks[:-2], ticks[1:-1]):
                 optimizer.add(right > left, right - left <= 64)
+            optimizer.add(ticks[-1] == ticks[-2])
 
             # Positive grid size gives times and ticks the same order.
             for tick in (ticks[-1], *ticks[:-1]):

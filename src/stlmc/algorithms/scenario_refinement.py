@@ -3,7 +3,7 @@
 from typing import Dict, List, Set
 
 from ..constraints.constraints import (
-    And, Bool, BoolVal, Eq, Formula, Not, Variable,
+    And, Bool, BoolVal, Eq, Forall, Formula, Integral, Not, Real, RealVal, Variable,
 )
 from ..constraints.analysis import get_vars
 from ..constraints.substitution import substitution
@@ -38,6 +38,20 @@ def evaluated_arithmetic_literals(clauses: Set[Formula],
         if get_vars(clause_formula).intersection(real_set):
             literals.append(Eq(clause_formula, model.eval(clause_formula)))
     return literals
+
+
+def definitions_for_selected_modes(boolean_abstract, model):
+    """Keep flow definitions for the modes chosen in a concrete path."""
+    selected = {}
+    for variable, definition in boolean_abstract.items():
+        integral = definition.integral if isinstance(definition, Forall) else definition
+        if isinstance(integral, Integral):
+            bound = integral.end_vector[0].id.rsplit("_", 2)[-2]
+            mode = Eq(Real(f"currentMode_{bound}"), RealVal(str(integral.current_mode_number)))
+            if model.eval(mode) == BoolVal("False"):
+                continue
+        selected[variable] = definition
+    return selected
 
 
 def relevant_boolean_abstract_links(boolean_abstract: Dict[Bool, Formula],

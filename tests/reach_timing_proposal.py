@@ -26,10 +26,10 @@ class ReachTimingProposalTest(unittest.TestCase):
             Gt(end, RealVal("0.04")),
         ]))
         self.assertIsNotNone(proposal)
-        self.assertIn("(/ 7 320)", drealObj(proposal))
+        self.assertIn("(/ 7 160)", drealObj(proposal))
         verifier = z3.Solver()
         verifier.add(z3Obj(proposal))
-        verifier.add(z3Obj(end) != z3.RealVal("7/160"))
+        verifier.add(z3.Or(z3Obj(end) != z3.RealVal("7/160"), z3Obj(jump) != z3Obj(end)))
         self.assertEqual(verifier.check(), z3.unsat)
         self.assertEqual(solver.scenario_model()[1], choices)
         solver.pop()
@@ -38,11 +38,13 @@ class ReachTimingProposalTest(unittest.TestCase):
 
     def test_empty_grid_intersection_leaves_satisfiable_scenario(self):
         solver = Z3FormulaSolver()
-        start, end = Real("tau_0"), Real("tau_1")
+        start, arrival, end = (Real(f"tau_{index}") for index in range(3))
         solver.add(Eq(start, RealVal("0")))
-        path = And([Gt(end, RealVal("0")), Lt(end, RealVal("0.01"))])
+        path = And([
+            Gt(arrival, RealVal("0")), Lt(arrival, RealVal("0.01")), Eq(arrival, end),
+        ])
         self.assertIsNone(solver.propose_reach_times(
-            0, 1, And([Eq(start, RealVal("0")), path])
+            1, 1, And([Eq(start, RealVal("0")), path])
         ))
         solver.add(path)
         self.assertEqual(solver.check(), SolverStatus.SAT)

@@ -73,7 +73,7 @@ class OneStepAlgorithm(Algorithm):
         static_learner.generate_learned_clause(bound, delta)
 
         # The bound covers declared jumps and identity continuations.
-        # Bound 0 still contains one continuous segment.
+        # A reach witness ends at the state after those transitions.
         for b in range(0, int(bound) + 1):
             raise_if_interrupted()
             bound_started = time.monotonic()
@@ -81,7 +81,9 @@ class OneStepAlgorithm(Algorithm):
             model_const = model.make_consts(b)
             goal_started = time.monotonic()
             if is_reach:
-                time_order_const = reach_time_ordering(2 * b + 2, float(time_bound))
+                time_order_const = reach_time_ordering(
+                    2 * b + 2, float(time_bound), terminal_jump=model.declared_jump_to(b),
+                )
                 stl_const = And([model.reached_at(b), time_order_const,
                                  segment_duration_bounds(b, options.time_horizon)])
             else:

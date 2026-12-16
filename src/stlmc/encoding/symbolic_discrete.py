@@ -7,7 +7,7 @@ Psi_PAR, one-step solving, and two-step solving.
 import hashlib
 
 from ..constraints.constraints import (
-    And, Bool, Eq, Formula, Interval, Real, RealVal,
+    And, Bool, Eq, Formula, Interval, Or, Real, RealVal,
 )
 from ..constraints.interval import is_positive_infinity
 
@@ -114,11 +114,20 @@ def time_ordering(depth: int, tau_max: float) -> And:
     return And(constraints)
 
 
-def reach_time_ordering(depth: int, tau_max: float) -> And:
+def reach_time_ordering(depth: int, tau_max: float, *, terminal_jump=None) -> And:
+    """Order flows and allow a declared jump to land at the time bound."""
     constraints = [
         Eq(RealVal("0"), Real("tau_0")),
     ]
-    for index in range(1, depth, 2):
+    for index in range(1, depth - 1, 2):
         constraints.append(symbolic_sup(index) < symbolic_sup(index + 1))
-    constraints.append(symbolic_sup(depth) <= RealVal(str(tau_max)))
+    observation = symbolic_sup(depth - 1)
+    time_limit = RealVal(str(tau_max))
+    within_bound = observation < time_limit
+    if terminal_jump is not None:
+        within_bound = Or([within_bound, And([Eq(observation, time_limit), terminal_jump])])
+    constraints.extend([
+        Eq(observation, symbolic_sup(depth)),
+        within_bound,
+    ])
     return And(constraints)

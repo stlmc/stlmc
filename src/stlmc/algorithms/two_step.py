@@ -32,7 +32,7 @@ from ..encoding.symbolic_discrete import (
     time_ordering,
 )
 from .scenario_refinement import (
-    assert_and_track_assignment, boolean_core_assignments,
+    assert_and_track_assignment, boolean_core_assignments, definitions_for_selected_modes,
     evaluated_arithmetic_literals, is_temporal_auxiliary,
     relevant_boolean_abstract_links,
     scenario_enumeration_finished,
@@ -165,7 +165,7 @@ class TwoStepAlgorithm(Algorithm):
         # model
         model_consts = []
         rate_equalities: List[Formula] = []
-        # Each boundary consumes one slot, including an identity continuation.
+        # The bound counts transitions, including same-mode continuations.
         for b in range(0, int(bound) + 1):
             raise_if_interrupted()
             self.runner.reset_progress()
@@ -175,6 +175,9 @@ class TwoStepAlgorithm(Algorithm):
             # Step tracking maps expose exact jumps to the explicit-path
             # provider, but are not solver constraints and must not inflate
             # the reported size of the paper encoding.
+            # The outgoing step at b is available at the next bound. A reach
+            # query at b refines only the flows before the terminal state.
+            active_abstraction = model.boolean_abstract.copy() if is_reach else model.boolean_abstract
             model_f_k, _ = model.k_step_consts(b)
             model_f_k_final, _ = model.k_step_consts(b, is_final=True)
             model_consts.append(model_f_k)
@@ -210,8 +213,15 @@ class TwoStepAlgorithm(Algorithm):
                 time_f_k = BoolVal("True")
                 stl_consts.append(BoolVal("True"))
                 stl_time_consts.append(BoolVal("True"))
-                time_order_const = reach_time_ordering(2 * b + 2, tau_max)
-                final_f_k = model.reached_at(b)
+                # Keep the terminal state and time in every concrete query.
+                final_f_k = And([
+                    model.reached_at(b), model_f_k_final,
+                    reach_time_ordering(
+                        2 * b + 2, tau_max, terminal_jump=model.declared_jump_to(b),
+                    ),
+                ])
+                model_f_k_final = BoolVal("True")
+                time_order_const = BoolVal("True")
                 partition_const = BoolVal("True")
             duration_const = segment_duration_bounds(b, options.time_horizon)
             time_order_const = And([time_order_const, duration_const])
@@ -246,6 +256,7 @@ class TwoStepAlgorithm(Algorithm):
                     is_generalized=is_generalized,
                     smt_preprocess=smt_preprocess,
                     duration_const=duration_const,
+                    active_abstraction=active_abstraction,
                     timing_context=timing_context,
                 )
                 total_time += scenario_time
@@ -307,10 +318,13 @@ class TwoStepAlgorithm(Algorithm):
                        is_generalized=True,
                        smt_preprocess=False,
                        duration_const=None,
+                       active_abstraction=None,
                        timing_context: Optional[Tuple[float, Formula]] = None):
         total_time = 0.0
         if duration_const is None:
             duration_const = BoolVal("True")
+        if active_abstraction is None:
+            active_abstraction = model.boolean_abstract
 
         k_model_f = acc_model[bound]
         k_stl_f = acc_stl[bound]
@@ -341,14 +355,16 @@ class TwoStepAlgorithm(Algorithm):
         n_symbolic_path = And([base_symbolic_path, explicit_path])
         n_symbolic_path_next = And([k_model_f, k_stl_f, k_stl_time_f])
 
-        self.clause_set.update(clause(n_symbolic_path_next))
+        is_reach = model.is_gen_reach_condition()
+        if not is_reach:
+            self.clause_set.update(clause(n_symbolic_path_next))
         # Explicit path constraints are fixed context, not scenario literals.
         # Keeping them out of the accumulated clause set prevents one path's
         # arithmetic literals from leaking into another path's refinement.
         self.clause_set.update(clause(base_symbolic_path))
 
         contra_v_const, contra_e_const = contradiction_gen(self.clause_set, sub_formulas, model)
-        contra_v_inv = contradiction_gen_inv(model.boolean_abstract)
+        contra_v_inv = contradiction_gen_inv(active_abstraction)
 
         self.scenario_solver.push()
         self.scenario_solver.add(n_symbolic_path)
@@ -500,7 +516,7 @@ class TwoStepAlgorithm(Algorithm):
 
                     if smt_preprocess:
                         model_abstract_const = relevant_boolean_abstract_links(
-                            model.boolean_abstract,
+                            active_abstraction,
                             And([
                                 path_const, stl_final,
                                 full_matching, extra_time_path_const,
@@ -510,8 +526,7 @@ class TwoStepAlgorithm(Algorithm):
                         )
                     else:
                         model_abstract_const = And([
-                            Eq(v, model.boolean_abstract[v])
-                            for v in model.boolean_abstract
+                            Eq(v, definition) for v, definition in active_abstraction.items()
                         ])
 
                     # to avoid omitting range consts due to unsat core
@@ -575,8 +590,14 @@ class TwoStepAlgorithm(Algorithm):
                     # point would not make progress over a continuous domain.
                     # Preserve the truth values of arithmetic clauses instead,
                     # so the refinement describes the same symbolic region.
+                    concrete_abstraction = (
+                        definitions_for_selected_modes(active_abstraction, model_assignment)
+                        if is_reach else active_abstraction
+                    )
                     concrete_literals = [
-                        Eq(variable, valuation) for variable, valuation in boolean_values.items()
+                        Eq(variable, valuation)
+                        for variable, valuation in boolean_values.items()
+                        if variable not in active_abstraction or variable in concrete_abstraction
                     ]
                     bool_ids = {"p@{}".format(variable.id) for variable in boolean_values}
                     concrete_literals.extend(evaluated_arithmetic_literals(
@@ -592,7 +613,7 @@ class TwoStepAlgorithm(Algorithm):
                     extra_time_path_const = time_path2const(extra_time_path)
                     if smt_preprocess:
                         model_abstract_const = relevant_boolean_abstract_links(
-                            model.boolean_abstract,
+                            concrete_abstraction,
                             And([
                                 concrete_path, stl_final,
                                 full_matching, extra_time_path_const,
@@ -602,8 +623,7 @@ class TwoStepAlgorithm(Algorithm):
                         )
                     else:
                         model_abstract_const = And(
-                            [Eq(v, model.boolean_abstract[v])
-                             for v in model.boolean_abstract]
+                            [Eq(v, definition) for v, definition in concrete_abstraction.items()]
                         )
                     range_const = And(
                         [model.make_range_consts(depth)[0] for depth in range(0, bound + 1)]
@@ -660,6 +680,10 @@ class TwoStepAlgorithm(Algorithm):
         self.scenario_solver.pop()
         self.minimize_solver.pop()
         if finalize_bound:
+            # For a reach query the outgoing step belongs to the next
+            # bound. Its literals must not enter the current refinement.
+            if is_reach:
+                self.clause_set.update(clause(n_symbolic_path_next))
             self.scenario_solver.add(n_symbolic_path_next)
             self.minimize_solver.add(Eq(cur_minimize_var, And([
                 k_model_f, k_stl_f, k_stl_time_f, next_minimize_var,

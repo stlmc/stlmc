@@ -201,7 +201,7 @@ dreal {{
             ("reach (x = 0.5)", 1, 2, "reachable at bound 1"),
             ("reach (and (not active) (x = 2))", 1, 2, "reachable at bound 1"),
             ("reach (and active (x = 1))", 1, 2, "unreachable up to bound 1"),
-            ("reach (not active)", 1, 1, "unreachable up to bound 1"),
+            ("reach (not active)", 1, 1, "reachable at bound 1"),
         )
         for two_step in (False, True):
             for path_strategy in ("symbolic", "explicit"):
@@ -223,6 +223,68 @@ dreal {{
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("status      : unreachable up to bound 1", completed.stdout)
 
+    def test_reach_at_deadline_requires_a_valid_declared_jump(self):
+        destination = "inv: x >= 2;\n    flow: d/dt[x] = 0;"
+        terminal_reset = BOUNDARY_RESET_MODEL.replace(
+            destination, "inv: x <= 2;\n    flow: d/dt[x] = 1;"
+        )
+        reset_goal = "reach (and (not active) (x = 2))"
+        self_loop = terminal_reset.replace(
+            "jump: x = 1 => (and (not active') (x' = 2));",
+            "jump: x = 1 => (and active' (x' = x));",
+        ).replace("inv: x < 1;", "inv: x <= 1;")
+        self_loop_goal = "reach (and active (x = 1))"
+        cases = (
+            ("declared reset", terminal_reset, reset_goal, "reachable at bound 1"),
+            ("disabled guard", terminal_reset.replace("jump: x = 1", "jump: x = 1.5"),
+             reset_goal, "unreachable up to bound 1"),
+            ("invalid destination", terminal_reset.replace("inv: x <= 2;", "inv: x > 2;"),
+             reset_goal, "unreachable up to bound 1"),
+            ("wrong reset value", terminal_reset.replace("(x' = 2)", "(x' = 1)"),
+             reset_goal, "unreachable up to bound 1"),
+            ("declared self-loop", self_loop, self_loop_goal, "reachable at bound 1"),
+            ("identity split", self_loop.replace("jump: x = 1 => (and active' (x' = x));", "jump:"),
+             self_loop_goal, "unreachable up to bound 1"),
+        )
+        for two_step in (False, True):
+            for path_strategy in ("symbolic", "explicit"):
+                for case, model_template, goal, status in cases:
+                    with self.subTest(case=case, two_step=two_step, path_strategy=path_strategy):
+                        completed, _ = self.run_model(
+                            goal, threshold="0", two_step=two_step, solver="z3",
+                            bound=1, path_strategy=path_strategy,
+                            model_template=model_template, time_bound=1,
+                        )
+                        self.assertEqual(completed.returncode, 0, completed.stdout)
+                        self.assertIn(f"status      : {status}", completed.stdout)
+
+    def test_reach_can_stop_without_positive_flow_from_the_accepted_state(self):
+        destination = "inv: x >= 2;\n    flow: d/dt[x] = 0;"
+        terminal_reset = BOUNDARY_RESET_MODEL.replace(
+            destination, "inv: x <= 2;\n    flow: d/dt[x] = 1;"
+        )
+        cases = (
+            ("initial", BOUNDARY_RESET_MODEL.replace("inv: x < 1;", "inv: x <= 0;"),
+             "reach (x = 0)", 0, "reachable at bound 0"),
+            ("valid reset", terminal_reset, "reach (not active)", 1, "reachable at bound 1"),
+            ("invalid reset", BOUNDARY_RESET_MODEL.replace(
+                destination, "inv: x > 2;\n    flow: d/dt[x] = 1;"
+            ), "reach (not active)", 1, "unreachable up to bound 1"),
+            ("STL horizon", terminal_reset.replace("d/dt[x] = 1", "x(t) = x(0) + t"),
+             "[][0,2) (x < 2)", 1, "satisfied up to bound 1"),
+        )
+        for two_step in (False, True):
+            for path_strategy in ("symbolic", "explicit"):
+                for case, model_template, goal, bound, status in cases:
+                    with self.subTest(case=case, two_step=two_step, path_strategy=path_strategy):
+                        completed, _ = self.run_model(
+                            goal, threshold="0", two_step=two_step, solver="z3",
+                            bound=bound, path_strategy=path_strategy,
+                            model_template=model_template, time_bound=2,
+                        )
+                        self.assertEqual(completed.returncode, 0, completed.stdout)
+                        self.assertIn(f"status      : {status}", completed.stdout)
+
     def test_initial_target_respects_constant_and_boolean_invariants(self):
         for two_step in (False, True):
             for invariant, status in (
@@ -242,6 +304,24 @@ dreal {{
                     )
                     self.assertEqual(completed.returncode, 0, completed.stdout)
                     self.assertIn(f"status      : {status}", completed.stdout)
+
+    def test_dreal_concrete_reach_accepts_a_terminal_state(self):
+        initial = BOUNDARY_RESET_MODEL.replace("inv: x < 1;", "inv: x <= 0;")
+        reset = BOUNDARY_RESET_MODEL.replace("inv: x < 1;", "inv: x <= 1;").replace(
+            "inv: x >= 2;\n    flow: d/dt[x] = 0;",
+            "inv: x <= 2;\n    flow: d/dt[x] = 1;",
+        )
+        for bound, goal, model_template in (
+            (0, "reach (x = 0)", initial),
+            (1, "reach (not active)", reset),
+        ):
+            with self.subTest(bound=bound):
+                completed, _ = self.run_model(
+                    goal, bound=bound, threshold="0", two_step=True,
+                    extra_args=("-concrete",), model_template=model_template,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stdout)
+                self.assertIn(f"status      : reachability candidate at bound {bound}", completed.stdout)
 
     def test_two_step_uses_same_reach_semantics(self):
         completed, _ = self.run_model(
