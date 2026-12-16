@@ -60,6 +60,50 @@ assert Path(str(artifact)+'.txt').is_file()
 assert 'bokeh' not in sys.modules
 """)
 
+    def test_text_witness_uses_reported_bound_and_includes_terminal_state(self):
+        self.run_without_bokeh("""
+            import re
+            from pathlib import Path
+            from stlmc.artifacts.codec import dump_artifact
+            from stlmc.cli.visualize import main
+            from stlmc.constraints.constraints import Int, IntVal, Real, RealVal
+            from stlmc.parser.model_visitor import ModelVisitor
+
+            source = '''
+            int phase;
+            [0, 4] x;
+            { mode: phase = 0; inv: x < 1; flow: d/dt[x] = 1;
+              jump: x = 1 => (and (phase' = 1) (x' = 2)); }
+            { mode: phase = 1; inv: x <= 2; flow: d/dt[x] = 1; jump: }
+            init: phase = 0; x = 0;
+            goal: reach (phase = 1);
+            '''
+            model, props, goals, _ = ModelVisitor().parse_text(source)
+            assignment = {
+                Real(name): RealVal(value)
+                for name, value in dict(
+                    currentMode_0="0", currentMode_1="1", tau_0="0", tau_1="1",
+                    tau_2="1", x_0_0="0", x_0_t="1", x_1_0="2", x_1_t="2",
+                ).items()
+            }
+            assignment.update({Int("phase_0"): IntVal("0"), Int("phase_1"): IntVal("1")})
+            artifact = Path("deadline.witness")
+            dump_artifact(artifact, (
+                assignment, model.modules, model.mode_var_dict, model.prop_dict,
+                model.range_dict, props, goals[2][0], "deadline", 0.0,
+                model.init, model.const_dict,
+            ), metadata={"kind": "witness", "bound": 0})
+
+            sys.argv = ["stlmc-vis", str(artifact), "-output", "text"]
+            assert main() is None
+            output = Path(str(artifact) + ".txt").read_text()
+            assert "bound: 0" in output.splitlines(), output
+            _, heading, terminal = output.partition("Terminal state")
+            assert heading, output
+            assert "phase = 1" in terminal, terminal
+            assert re.search(r"(?m)^\\s*x\\s*[:=]\\s*2(?:\\.0+)?\\b", terminal), terminal
+        """)
+
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "optional Matplotlib PDF renderer not installed")
     def test_pdf_sampling_and_rendering_without_bokeh(self):
         self.run_without_bokeh(ARTIFACT + """

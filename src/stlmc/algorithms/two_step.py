@@ -28,8 +28,8 @@ from ..encoding.time import (
     constant_rate_segment_equalities, segment_duration_bounds, uniform_constant_rates,
 )
 from ..encoding.symbolic_discrete import (
-    chi, formula_id, reach_time_ordering, rho, symbolic_inf, symbolic_sup,
-    time_ordering,
+    chi, formula_id, reach_checks_at_depth, reach_time_ordering, rho,
+    symbolic_inf, symbolic_sup, time_ordering,
 )
 from .scenario_refinement import (
     assert_and_track_assignment, boolean_core_assignments, definitions_for_selected_modes,
@@ -87,7 +87,6 @@ class TwoStepAlgorithm(Algorithm):
     def run(self, model: Model, goal: Goal, goal_prop_dict: Dict, config: Configuration,
             solver: JobSolver, printer: Printer):
         total_time = 0.0
-        total_size = 0
         options = self.options or RunOptions.from_configuration(config)
         bound = options.bound
         time_bound = options.time_bound
@@ -165,18 +164,20 @@ class TwoStepAlgorithm(Algorithm):
         # model
         model_consts = []
         rate_equalities: List[Formula] = []
-        # The bound counts transitions, including same-mode continuations.
-        for b in range(0, int(bound) + 1):
+        max_bound = int(bound)
+        max_depth = max_bound + int(is_reach)
+        bound_started = time.monotonic()
+        bound_scenarios = 0
+        bound_size = 0
+        for b in range(max_depth + 1):
             raise_if_interrupted()
-            self.runner.reset_progress()
-            bound_started = time.monotonic()
 
             # generate model consts
             # Step tracking maps expose exact jumps to the explicit-path
             # provider, but are not solver constraints and must not inflate
             # the reported size of the paper encoding.
-            # The outgoing step at b is available at the next bound. A reach
-            # query at b refines only the flows before the terminal state.
+            # The outgoing step is available at the next depth. A reach
+            # query refines only the flows before the accepting state.
             active_abstraction = model.boolean_abstract.copy() if is_reach else model.boolean_abstract
             model_f_k, _ = model.k_step_consts(b)
             model_f_k_final, _ = model.k_step_consts(b, is_final=True)
@@ -213,27 +214,18 @@ class TwoStepAlgorithm(Algorithm):
                 time_f_k = BoolVal("True")
                 stl_consts.append(BoolVal("True"))
                 stl_time_consts.append(BoolVal("True"))
-                # Keep the terminal state and time in every concrete query.
-                final_f_k = And([
-                    model.reached_at(b), model_f_k_final,
-                    reach_time_ordering(
-                        2 * b + 2, tau_max, terminal_jump=model.declared_jump_to(b),
-                    ),
-                ])
+                # Keep the accepting state in every concrete query.
+                final_f_k = And([model.reached_at(b), model_f_k_final])
                 model_f_k_final = BoolVal("True")
                 time_order_const = BoolVal("True")
                 partition_const = BoolVal("True")
             duration_const = segment_duration_bounds(b, options.time_horizon)
             time_order_const = And([time_order_const, duration_const])
-            finished_bound = b
-            total_size = acc_size(model_consts)
-            total_size += acc_size(stl_consts)
-            total_size += acc_size(stl_time_consts)
-            total_size += size_of_tree(stl_f_k)
-            total_size += size_of_tree(time_f_k)
-            total_size += size_of_tree(time_order_const)
-            total_size += size_of_tree(final_f_k)
-            total_size += size_of_tree(partition_const)
+            shared_size = (
+                acc_size(model_consts) + acc_size(stl_consts) + acc_size(stl_time_consts)
+                + size_of_tree(stl_f_k) + size_of_tree(time_f_k)
+                + size_of_tree(time_order_const) + size_of_tree(partition_const)
+            )
 
             path_candidates = self.path_provider.candidates(model, b)
             timing_context = None
@@ -242,57 +234,78 @@ class TwoStepAlgorithm(Algorithm):
                     options.time_horizon,
                     And([initial_model_f, time_order_const, *rate_equalities]),
                 )
-            bound_scenarios = 0
-            for path_offset, path_candidate in enumerate(path_candidates):
-                is_last_path = path_offset == len(path_candidates) - 1
-                result, result_model, scenario_time = self.scenario_check(
-                    model, b, tau_max, sub_formulas,
-                    model_consts, stl_consts, stl_time_consts,
-                    model_f_k_final, final_f_k, time_order_const,
-                    partition_const,
-                    solver, printer, solver_batch_size,
-                    explicit_path=path_candidate.constraint,
-                    finalize_bound=is_last_path,
-                    is_generalized=is_generalized,
-                    smt_preprocess=smt_preprocess,
-                    duration_const=duration_const,
-                    active_abstraction=active_abstraction,
-                    timing_context=timing_context,
-                )
-                total_time += scenario_time
-                bound_scenarios += self.last_scenario_count
-                elapsed = total_time
-                if not result:
-                    result, result_model = self.runner.wait_and_check_sat(
-                        lambda completed: printer.scenario_progress(
-                            b, **self.runner.progress_snapshot()
+            checks = reach_checks_at_depth(b, max_bound) if is_reach else ((b, False),)
+            for check_index, (reported_bound, at_deadline) in enumerate(checks):
+                finished_bound = reported_bound
+                final_check = final_f_k
+                if is_reach:
+                    terminal_jump = model.declared_jump_to(b) if at_deadline else None
+                    final_check = And([
+                        final_f_k,
+                        reach_time_ordering(2 * b + 2, tau_max, terminal_jump=terminal_jump),
+                    ])
+                bound_size = max(bound_size, shared_size + size_of_tree(final_check))
+                last_check = check_index == len(checks) - 1
+                for path_offset, path_candidate in enumerate(path_candidates):
+                    is_last_path = path_offset == len(path_candidates) - 1
+                    result, result_model, scenario_time = self.scenario_check(
+                        model, b, tau_max, sub_formulas,
+                        model_consts, stl_consts, stl_time_consts,
+                        model_f_k_final, final_check, time_order_const,
+                        partition_const,
+                        solver, printer, solver_batch_size,
+                        explicit_path=path_candidate.constraint,
+                        finalize_bound=last_check and is_last_path,
+                        is_generalized=is_generalized,
+                        smt_preprocess=smt_preprocess,
+                        duration_const=duration_const,
+                        active_abstraction=active_abstraction,
+                        timing_context=timing_context,
+                        reported_bound=reported_bound,
+                    )
+                    total_time += scenario_time
+                    bound_scenarios += self.last_scenario_count
+                    elapsed = total_time
+                    if not result:
+                        result, result_model = self.runner.wait_and_check_sat(
+                            lambda completed: printer.scenario_progress(
+                                reported_bound, **self.runner.progress_snapshot()
+                            )
                         )
-                    )
-                    elapsed = self.runner.time
-                if result:
-                    sat_kind = getattr(result_model, "sat_kind", "sat")
-                    is_candidate = sat_kind == "delta-sat"
-                    witness_label = "witness" if is_reach else "counterexample"
-                    legacy_status = "True" if is_reach else "False"
-                    printer.bound_finished(
-                        b, sat_kind, time.monotonic() - bound_started,
-                        scenarios=bound_scenarios, constraint_size=total_size,
-                        found_scenario=self.runner.winning_scenario,
-                        witness_label="candidate" if is_candidate else witness_label,
-                    )
-                    return AlgorithmResult(
-                        SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
-                        elapsed, finished_bound, result_model.get_assignments(),
-                        legacy_status="Unknown" if is_candidate else legacy_status,
-                        delta=getattr(result_model, "delta", None),
-                    )
-            printer.bound_finished(
-                b, "unknown" if self.runner.had_unknown else "unsat",
-                time.monotonic() - bound_started,
-                scenarios=bound_scenarios,
-                constraint_size=total_size,
-            )
-            if len(path_candidates) == 0:
+                        elapsed = self.runner.time
+                    if result:
+                        sat_kind = getattr(result_model, "sat_kind", "sat")
+                        is_candidate = sat_kind == "delta-sat"
+                        witness_label = "witness" if is_reach else "counterexample"
+                        legacy_status = "True" if is_reach else "False"
+                        printer.bound_finished(
+                            reported_bound, sat_kind, time.monotonic() - bound_started,
+                            scenarios=bound_scenarios, constraint_size=bound_size,
+                            found_scenario=self.runner.winning_scenario,
+                            witness_label="candidate" if is_candidate else witness_label,
+                        )
+                        return AlgorithmResult(
+                            SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
+                            elapsed, finished_bound, result_model.get_assignments(),
+                            legacy_status="Unknown" if is_candidate else legacy_status,
+                            delta=getattr(result_model, "delta", None),
+                        )
+                # The deadline check for this reach bound uses the next depth.
+                if is_reach and not at_deadline and path_candidates:
+                    continue
+                printer.bound_finished(
+                    reported_bound, "unknown" if self.runner.had_unknown else "unsat",
+                    time.monotonic() - bound_started,
+                    scenarios=bound_scenarios,
+                    constraint_size=bound_size,
+                )
+                self.runner.reset_progress()
+                bound_started = time.monotonic()
+                bound_scenarios = 0
+                bound_size = 0
+                if not path_candidates:
+                    break
+            if not path_candidates:
                 # An explicit transition tree cannot regain paths at a larger
                 # exact jump bound after its frontier becomes empty.
                 break
@@ -319,8 +332,11 @@ class TwoStepAlgorithm(Algorithm):
                        smt_preprocess=False,
                        duration_const=None,
                        active_abstraction=None,
-                       timing_context: Optional[Tuple[float, Formula]] = None):
+                       timing_context: Optional[Tuple[float, Formula]] = None,
+                       reported_bound=None):
         total_time = 0.0
+        if reported_bound is None:
+            reported_bound = bound
         if duration_const is None:
             duration_const = BoolVal("True")
         if active_abstraction is None:
@@ -398,7 +414,10 @@ class TwoStepAlgorithm(Algorithm):
                 else "{}-{}".format(first_scenario, last_scenario)
             )
             self.runner.set_debug(
-                "{}_b{:03d}_s{}".format(self.debug_name, bound, scenario_label)
+                "{}_b{:03d}{}_s{}".format(
+                    self.debug_name, reported_bound,
+                    "_deadline" if reported_bound != bound else "", scenario_label,
+                )
             )
             # Multinary formulas retain the supplied list, so detach it before
             # clearing the pending batch.
@@ -422,7 +441,7 @@ class TwoStepAlgorithm(Algorithm):
             self.runner.run(smt_solver, batch_formula, timing_probe=timing_probe)
             submitted += batch_scenario_count
             runner_result, runner_model = self.runner.check_sat()
-            printer.scenario_progress(bound, **self.runner.progress_snapshot())
+            printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
             return runner_result, runner_model
 
         while True:
@@ -572,7 +591,7 @@ class TwoStepAlgorithm(Algorithm):
                             pending_probes.append((common_part, And([scenario_part, pins])))
                     pending_scenarios.append(counter)
                     self.runner.record_scenario_generated()
-                    printer.scenario_progress(bound, **self.runner.progress_snapshot())
+                    printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
                     runner_result, runner_model = (False, None)
                     if len(pending_candidates) >= solver_batch_size:
                         runner_result, runner_model = submit_pending_batch()
@@ -654,7 +673,7 @@ class TwoStepAlgorithm(Algorithm):
                     pending_candidates.append((common_part, scenario_part))
                     pending_scenarios.append(counter)
                     self.runner.record_scenario_generated()
-                    printer.scenario_progress(bound, **self.runner.progress_snapshot())
+                    printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
                     runner_result, runner_model = (False, None)
                     if len(pending_candidates) >= solver_batch_size:
                         runner_result, runner_model = submit_pending_batch()

@@ -272,12 +272,13 @@ class TimeHorizonIntegrationTest(unittest.TestCase):
             return match[1], int(match[2])
 
     def test_all_algebraic_backends_both_engines_paths_and_goal_kinds(self):
+        # The declared self-loop can accept at time 2 with one earlier boundary.
         for backend in ('z3', 'yices', 'cvc5'):
             for two_step in (False, True):
                 for path in ('symbolic', 'explicit'):
                     for reach in (False, True):
                         with self.subTest(backend=backend, two_step=two_step, path=path, reach=reach):
-                            expected = ('reachable', 2) if reach else ('violated', 1)
+                            expected = ('reachable', 1) if reach else ('violated', 1)
                             self.assertEqual(
                                 self.run_case(backend, two_step, reach, path, bound=expected[1]),
                                 expected,
@@ -328,7 +329,7 @@ goal: GOAL;
         for reach in (False, True):
             for preprocess in (False, True):
                 with self.subTest(reach=reach, preprocess=preprocess):
-                    expected = ('reachable', 2) if reach else ('violated', 1)
+                    expected = ('reachable', 1) if reach else ('violated', 1)
                     self.assertEqual(
                         self.run_case(
                             'z3', True, reach=reach, audit=True, preprocess=preprocess,

@@ -7,7 +7,7 @@ Psi_PAR, one-step solving, and two-step solving.
 import hashlib
 
 from ..constraints.constraints import (
-    And, Bool, Eq, Formula, Interval, Or, Real, RealVal,
+    And, Bool, Eq, Formula, Interval, Real, RealVal,
 )
 from ..constraints.interval import is_positive_infinity
 
@@ -114,8 +114,16 @@ def time_ordering(depth: int, tau_max: float) -> And:
     return And(constraints)
 
 
+def reach_checks_at_depth(depth: int, max_bound: int):
+    """Return (bound, at_deadline) checks in increasing bound order."""
+    before_deadline = ((depth, False),) if depth <= max_bound else ()
+    if depth == 0:
+        return before_deadline
+    return ((depth - 1, True),) + before_deadline
+
+
 def reach_time_ordering(depth: int, tau_max: float, *, terminal_jump=None) -> And:
-    """Order flows and allow a declared jump to land at the time bound."""
+    """Place the observation before the time bound or after a jump at it."""
     constraints = [
         Eq(RealVal("0"), Real("tau_0")),
     ]
@@ -123,11 +131,9 @@ def reach_time_ordering(depth: int, tau_max: float, *, terminal_jump=None) -> An
         constraints.append(symbolic_sup(index) < symbolic_sup(index + 1))
     observation = symbolic_sup(depth - 1)
     time_limit = RealVal(str(tau_max))
-    within_bound = observation < time_limit
-    if terminal_jump is not None:
-        within_bound = Or([within_bound, And([Eq(observation, time_limit), terminal_jump])])
-    constraints.extend([
-        Eq(observation, symbolic_sup(depth)),
-        within_bound,
-    ])
+    constraints.append(Eq(observation, symbolic_sup(depth)))
+    if terminal_jump is None:
+        constraints.append(observation < time_limit)
+    else:
+        constraints.extend([Eq(observation, time_limit), terminal_jump])
     return And(constraints)

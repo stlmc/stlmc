@@ -38,11 +38,11 @@ class Visualizer:
                    mode_var_dict: Dict[str, Variable],
                    propositions: Dict[Variable, Constraint], cont_var_dict: dict,
                    prop_dict: dict, formula: Constraint, formula_label: str,
-                   delta: float, init=None, const_dict=None):
+                   delta: float, init=None, const_dict=None, *, reported_bound=None):
         return write_counterexample_text(
             file_name, assignment, modules, mode_var_dict, propositions,
             cont_var_dict, prop_dict, formula, formula_label, delta,
-            init, const_dict,
+            init, const_dict, reported_bound=reported_bound,
         )
 
     def generate_data(self, assignment: dict, modules: dict, mode_var_dict: Dict[str, Variable],

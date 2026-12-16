@@ -33,7 +33,7 @@ def main():
             raise ValueError("\'{}\' is not a file".format(args.file))
 
         from ..artifacts.codec import load_artifact
-        data = load_artifact(args.file)
+        data, metadata = load_artifact(args.file, with_metadata=True)
 
         # Visualization dependencies are intentionally loaded after argparse,
         # so `stlmc-vis -h` does not initialize Bokeh, Lark, or STLmc solvers.
@@ -47,6 +47,7 @@ def main():
         core_data = data[:9]
         init = data[9] if len(data) > 9 else None
         const_dict = data[10] if len(data) > 10 else None
+        reported_bound = metadata.get("bound")
 
         if args.output is not None and args.output not in supported_outputs:
             raise ValueError(
@@ -55,7 +56,9 @@ def main():
 
         if args.output == "text":
             visualizer = Visualizer()
-            visualizer.write_text(args.file, *core_data, init, const_dict)
+            visualizer.write_text(
+                args.file, *core_data, init, const_dict, reported_bound=reported_bound,
+            )
             return
 
         if args.cfg is None:
@@ -87,7 +90,9 @@ def main():
             write_pdf(file_name, config_parser.group, formula_id_dict, point_samples, robustness_dict, time_samples_list, delta, formula_label)
 
         elif output == "text":
-            visualizer.write_text(args.file, *core_data, init, const_dict)
+            visualizer.write_text(
+                args.file, *core_data, init, const_dict, reported_bound=reported_bound,
+            )
 
         else:
             if args.output == "" or args.output is None:

@@ -55,11 +55,12 @@ of the path is where the flag becomes true and the witness ends.
 ## Discrete and time bounds
 
 The discrete bound counts the boundaries between segments of the composed
-path. A system jump and an observer transition at that jump share one
-boundary. When the observer enters `goal` during a flow, that observation
-creates a boundary of its own. At bound zero the solver can accept a valid
-initial state. A witness ends when the observer enters `goal`. The solver
-checks the mode's invariant and the variable ranges in that state.
+path strictly before `time-bound`. A system jump and an observer transition
+at that jump share one boundary. When the observer enters `goal` during a
+flow, that observation creates a boundary of its own. At bound zero the
+solver can accept a valid initial state. A witness ends when the observer
+enters `goal`. The solver checks the mode's invariant and the variable
+ranges in that state.
 
 `time-horizon` caps each continuous segment. Suppose the system flows
 without jumping and the target first holds at 30 seconds. With a 20-second
@@ -70,9 +71,11 @@ A reach query accepts a valid target state in `[0, time-bound)` or the
 state immediately after a declared jump at exactly `time-bound`. At the
 time bound, the guard must hold at the flow endpoint. The solver applies
 the reset and checks the target predicate, the destination invariant, and
-the variable ranges in the resulting state at the same time. The jump counts
-once against the discrete bound, and the witness ends in that state. STL
-evaluation uses the signal over `[0, time-bound)`.
+the variable ranges in the resulting state at the same time. The last jump
+takes place outside the discrete bound. A path that flows directly to
+`time-bound` and jumps into the target can therefore be reachable at bound
+zero. That flow still obeys `time-horizon`. STL evaluation uses the signal
+over `[0, time-bound)`.
 
 The configured `threshold` is applied to the reach target as a delta
 relaxation. For example, with threshold `0.1`, `x >= 5` is checked as
@@ -92,7 +95,7 @@ the two-step abstraction/refinement algorithm.
 
 | Status | Meaning |
 | --- | --- |
-| `reachable at bound k` | The solver found a witness with `k` transitions. |
+| `reachable at bound k` | The solver found a witness with `k` transitions before `time-bound`. |
 | `reachability candidate at bound k` | dReal returned a delta-satisfiable query. |
 | `unreachable up to bound k` | The solver ruled out witnesses within the checked bounds. |
 | `unknown up to bound k` | A solver could not decide one of the checks. |

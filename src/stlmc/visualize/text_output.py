@@ -27,7 +27,7 @@ def range_text(value_range):
 def write_counterexample_text(
         file_name, assignment, modules, mode_var_dict, propositions,
         continuous_variables, proposition_dict, formula, formula_label, delta,
-        init=None, const_dict=None):
+        init=None, const_dict=None, *, reported_bound=None):
     projector = Projector(
         assignment, mode_var_dict, propositions, modules
     )
@@ -39,12 +39,17 @@ def write_counterexample_text(
     )
     expanded_formula = substitution(formula, proposition_dict)
 
-    heading = "Witness" if file_name.endswith(".witness") else "Counterexample"
+    is_witness = file_name.endswith(".witness")
+    heading = "Witness" if is_witness else "Counterexample"
+    displayed_bound = max_bound
+    if type(reported_bound) is int and reported_bound >= 0:
+        displayed_bound = reported_bound
+    has_terminal_state = is_witness and max_bound == displayed_bound + 1
     lines = [
         heading, "=" * len(heading), "",
         "goal: {}".format(formula_label),
         "formula: {}".format(model_text(expanded_formula)),
-        "bound: {}".format(max_bound), "delta: {}".format(delta),
+        "bound: {}".format(displayed_bound), "delta: {}".format(delta),
     ]
     if const_dict:
         lines.extend(["", "Constants", "---------"])
@@ -64,8 +69,11 @@ def write_counterexample_text(
         ])
 
     for index, module in enumerate(ordered_modules):
+        title = (
+            "Terminal state" if has_terminal_state and index == max_bound else "Bound {}".format(index)
+        )
         lines.extend([
-            "", "Bound {}".format(index), "-" * (6 + len(str(index))),
+            "", title, "-" * len(title),
             "time: {} -> {}".format(
                 assignment_value(assignment, variable_points[index]),
                 assignment_value(assignment, variable_points[index + 1]),

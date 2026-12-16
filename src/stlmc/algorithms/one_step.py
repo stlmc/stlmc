@@ -6,7 +6,7 @@ from .shared_stl import bounded_stl_formula
 from ..encoding.batching import candidate_batch_formula
 from ..encoding.path import PathProvider, SymbolicPathProvider
 from ..encoding.static_learning import StaticLearner
-from ..encoding.symbolic_discrete import reach_time_ordering
+from ..encoding.symbolic_discrete import reach_checks_at_depth, reach_time_ordering
 from ..encoding.time import segment_duration_bounds
 from ..constraints.constraints import (
     And, BinaryFormula, Bool, Constraint, Eq, Forall, Formula, Geq, Gt,
@@ -48,12 +48,11 @@ class OneStepAlgorithm(Algorithm):
     def run(self, model: Model, goal: Goal, goal_prop_dict: Dict, config: Configuration,
             solver: JobSolver, printer: Printer):
         options = self.options or RunOptions.from_configuration(config)
-        bound = options.bound
+        bound = int(options.bound)
         time_bound = options.time_bound
         solver_batch_size = options.solver_batch_size
 
         total_time = 0.0
-        total_size = 0
         had_unknown = False
         finished_bound = bound
         delta = options.threshold
@@ -70,93 +69,108 @@ class OneStepAlgorithm(Algorithm):
         static_learner = StaticLearner(
             model, goal_f, self.formula_solver_factory
         )
-        static_learner.generate_learned_clause(bound, delta)
+        max_bound = int(bound)
+        max_depth = max_bound + int(is_reach)
+        static_learner.generate_learned_clause(max_depth, delta)
 
-        # The bound covers declared jumps and identity continuations.
-        # A reach witness ends at the state after those transitions.
-        for b in range(0, int(bound) + 1):
+        bound_started = time.monotonic()
+        bound_had_unknown = False
+        bound_size = 0
+        # A deadline check includes one final declared jump outside the budget.
+        for depth in range(max_depth + 1):
             raise_if_interrupted()
-            bound_started = time.monotonic()
 
-            model_const = model.make_consts(b)
+            model_const = model.make_consts(depth)
             goal_started = time.monotonic()
+            boolean_abstract_consts = make_boolean_abstract_consts(model.boolean_abstract)
+            reduction_dict = None
+            if model.is_gen_reach_condition():
+                reduction_dict = {}
+                for link in boolean_abstract_consts.children:
+                    assert isinstance(link, Eq)
+                    reduction_dict[link.left] = link.right
             if is_reach:
-                time_order_const = reach_time_ordering(
-                    2 * b + 2, float(time_bound), terminal_jump=model.declared_jump_to(b),
-                )
-                stl_const = And([model.reached_at(b), time_order_const,
-                                 segment_duration_bounds(b, options.time_horizon)])
+                checks = reach_checks_at_depth(depth, max_bound)
+                duration_const = segment_duration_bounds(depth, options.time_horizon)
+                reached = model.reached_at(depth)
             else:
+                checks = ((depth, False),)
                 stl_const = bounded_stl_formula(
-                    model, goal, goal_prop_dict, b, delta, float(time_bound),
+                    model, goal, goal_prop_dict, depth, delta, float(time_bound),
                     options.use_unary_bounded_temporal_form,
                     time_horizon=options.time_horizon,
                 )
+            total_time += time.monotonic() - goal_started
+            path_candidates = self.path_provider.candidates(model, depth)
 
-            boolean_abstract = dict()
-            boolean_abstract.update(model.boolean_abstract)
-            boolean_abstract_consts = make_boolean_abstract_consts(boolean_abstract)
-            goal_time = time.monotonic() - goal_started
+            for reported_bound, at_deadline in checks:
+                raise_if_interrupted()
+                if is_reach:
+                    goal_started = time.monotonic()
+                    time_order_const = reach_time_ordering(
+                        2 * depth + 2, float(time_bound),
+                        terminal_jump=model.declared_jump_to(depth) if at_deadline else None,
+                    )
+                    stl_const = And([reached, time_order_const, duration_const])
+                    total_time += time.monotonic() - goal_started
 
-            clause_in_consts = clause(And([model_const, stl_const, boolean_abstract_consts]))
-            contradiction_const = static_learner.get_contradiction_upto(b, clause_in_consts)
+                clause_in_consts = clause(And([model_const, stl_const, boolean_abstract_consts]))
+                contradiction_const = static_learner.get_contradiction_upto(depth, clause_in_consts)
+                if reduction_dict is not None:
+                    total_consts = And([model_const, contradiction_const, stl_const])
+                    total_size = size_of_tree(total_consts)
+                    total_consts = substitution(total_consts, reduction_dict)
+                else:
+                    total_consts = And([model_const, contradiction_const, stl_const, boolean_abstract_consts])
+                    total_size = size_of_tree(total_consts)
 
-            if model.is_gen_reach_condition():
-                total_consts = And([model_const, contradiction_const, stl_const])
-                total_size = size_of_tree(total_consts)
-                reduction_dict = dict()
-                for mac in boolean_abstract_consts.children:
-                    assert isinstance(mac, Eq)
-                    reduction_dict[mac.left] = mac.right
-                total_consts = substitution(total_consts, reduction_dict)
-            else:
-                total_consts = And([model_const, contradiction_const, stl_const, boolean_abstract_consts])
-                total_size = size_of_tree(total_consts)
+                found_assignment = None
+                query_type = "_deadline" if at_deadline else ""
+                for offset in range(0, len(path_candidates), solver_batch_size):
+                    batch = path_candidates[offset:offset + solver_batch_size]
+                    batch_formula = candidate_batch_formula([
+                        (total_consts, candidate.constraint) for candidate in batch
+                    ])
+                    query_name = "{}_b{:03d}{}_p{}-{}".format(
+                        self.debug_name, reported_bound, query_type, batch[0].index, batch[-1].index
+                    )
+                    solve_result = solver.solve(batch_formula, query_name=query_name)
+                    total_time += solve_result.elapsed
+                    if solve_result.status is SolverStatus.SAT:
+                        found_assignment = solve_result.assignment
+                        assert found_assignment is not None
+                        break
+                    if solve_result.status is SolverStatus.UNKNOWN:
+                        had_unknown = True
+                        bound_had_unknown = True
+                bound_size = max(bound_size, total_size)
 
-            path_candidates = self.path_provider.candidates(model, b)
-            bound_result = "True"
-            found_assignment = None
-            for offset in range(0, len(path_candidates), solver_batch_size):
-                batch = path_candidates[offset:offset + solver_batch_size]
-                batch_formula = candidate_batch_formula([
-                    (total_consts, candidate.constraint) for candidate in batch
-                ])
-                query_name = "{}_b{:03d}_p{}-{}".format(
-                    self.debug_name, b, batch[0].index, batch[-1].index
-                )
-                solve_result = solver.solve(
-                    batch_formula, query_name=query_name
-                )
-                total_time += solve_result.elapsed
-                if solve_result.status is SolverStatus.SAT:
-                    bound_result = "False"
-                    found_assignment = solve_result.assignment
+                finished_bound = reported_bound
+                if found_assignment is not None:
+                    solver_result = getattr(found_assignment, "sat_kind", "sat")
+                    is_candidate = solver_result == "delta-sat"
+                    legacy_status = "True" if is_reach else "False"
+                    printer.bound_finished(
+                        reported_bound, solver_result, time.monotonic() - bound_started,
+                        constraint_size=bound_size,
+                    )
+                    return AlgorithmResult(
+                        SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
+                        total_time, finished_bound, found_assignment.get_assignments(),
+                        legacy_status="Unknown" if is_candidate else legacy_status,
+                        delta=getattr(found_assignment, "delta", None),
+                    )
+                if at_deadline or not is_reach or not path_candidates:
+                    solver_result = "unknown" if bound_had_unknown else "unsat"
+                    printer.bound_finished(
+                        reported_bound, solver_result, time.monotonic() - bound_started,
+                        constraint_size=bound_size,
+                    )
+                    bound_started = time.monotonic()
+                    bound_had_unknown = False
+                    bound_size = 0
+                if not path_candidates:
                     break
-                if solve_result.status is SolverStatus.UNKNOWN:
-                    had_unknown = True
-                    bound_result = "Unknown"
-
-            total_time += goal_time
-            solver_result = {
-                "False": getattr(found_assignment, "sat_kind", "sat"),
-                "True": "unsat",
-                "Unknown": "unknown",
-            }.get(bound_result, "unknown")
-            printer.bound_finished(
-                b, solver_result, time.monotonic() - bound_started,
-                constraint_size=total_size,
-            )
-
-            finished_bound = b
-            if bound_result == "False":
-                is_candidate = solver_result == "delta-sat"
-                legacy_status = "True" if is_reach else "False"
-                return AlgorithmResult(
-                    SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
-                    total_time, finished_bound, found_assignment.get_assignments(),
-                    legacy_status="Unknown" if is_candidate else legacy_status,
-                    delta=getattr(found_assignment, "delta", None),
-                )
 
             if len(path_candidates) == 0:
                 break

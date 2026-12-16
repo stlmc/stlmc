@@ -452,8 +452,8 @@ def dump_artifact(path, data, metadata=None):
             temporary.unlink()
 
 
-def load_artifact(path):
-    """Read bounded gzip JSON data; reject pickle and unknown schemas/types."""
+def load_artifact(path, *, with_metadata=False):
+    """Read the validated gzip JSON payload and optionally its metadata."""
     try:
         with open(path, "rb") as source:
             if source.read(2) != b"\x1f\x8b":
@@ -478,6 +478,8 @@ def load_artifact(path):
             _fail("invalid artifact metadata")
         data = _Decoder().decode(document["data"])
         _validate_payload(data)
+        if with_metadata:
+            return data, document["metadata"]
         return data
     except ArtifactFormatError:
         raise

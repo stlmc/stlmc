@@ -81,6 +81,32 @@ goal: {goal};
 """
 
 
+TWO_JUMP_DEADLINE_MODEL = """\
+int phase;
+[0, 10] x;
+{{
+    mode: phase = 0;
+    inv: x < 1;
+    flow: d/dt[x] = 1;
+    jump: x = 1 => (and (phase' = 1) (x' = 0));
+}}
+{{
+    mode: phase = 1;
+    inv: x < 1;
+    flow: d/dt[x] = 1;
+    jump: x = 1 => (and (phase' = 2) (x' = 2));
+}}
+{{
+    mode: phase = 2;
+    inv: x <= 2;
+    flow: d/dt[x] = 1;
+    jump:
+}}
+init: (and (phase = 0) (x = 0));
+goal: {goal};
+"""
+
+
 class ReachabilityIntegrationTest(unittest.TestCase):
     def test_application_result_interprets_query_semantics(self):
         from stlmc.application.result import interpret_algorithm_result
@@ -199,9 +225,10 @@ dreal {{
             ("reach (x = 0)", 0, 2, "reachable at bound 0"),
             ("reach (x = 0.5)", 0, 2, "unreachable up to bound 0"),
             ("reach (x = 0.5)", 1, 2, "reachable at bound 1"),
+            ("reach (not active)", 0, 2, "unreachable up to bound 0"),
             ("reach (and (not active) (x = 2))", 1, 2, "reachable at bound 1"),
             ("reach (and active (x = 1))", 1, 2, "unreachable up to bound 1"),
-            ("reach (not active)", 1, 1, "reachable at bound 1"),
+            ("reach (not active)", 0, 1, "reachable at bound 0"),
         )
         for two_step in (False, True):
             for path_strategy in ("symbolic", "explicit"):
@@ -235,25 +262,42 @@ dreal {{
         ).replace("inv: x < 1;", "inv: x <= 1;")
         self_loop_goal = "reach (and active (x = 1))"
         cases = (
-            ("declared reset", terminal_reset, reset_goal, "reachable at bound 1"),
+            ("declared reset", terminal_reset, reset_goal, 0, "reachable at bound 0"),
             ("disabled guard", terminal_reset.replace("jump: x = 1", "jump: x = 1.5"),
-             reset_goal, "unreachable up to bound 1"),
+             reset_goal, 1, "unreachable up to bound 1"),
             ("invalid destination", terminal_reset.replace("inv: x <= 2;", "inv: x > 2;"),
-             reset_goal, "unreachable up to bound 1"),
+             reset_goal, 1, "unreachable up to bound 1"),
             ("wrong reset value", terminal_reset.replace("(x' = 2)", "(x' = 1)"),
-             reset_goal, "unreachable up to bound 1"),
-            ("declared self-loop", self_loop, self_loop_goal, "reachable at bound 1"),
+             reset_goal, 1, "unreachable up to bound 1"),
+            ("declared self-loop", self_loop, self_loop_goal, 0, "reachable at bound 0"),
             ("identity split", self_loop.replace("jump: x = 1 => (and active' (x' = x));", "jump:"),
-             self_loop_goal, "unreachable up to bound 1"),
+             self_loop_goal, 1, "unreachable up to bound 1"),
         )
         for two_step in (False, True):
             for path_strategy in ("symbolic", "explicit"):
-                for case, model_template, goal, status in cases:
+                for case, model_template, goal, bound, status in cases:
                     with self.subTest(case=case, two_step=two_step, path_strategy=path_strategy):
                         completed, _ = self.run_model(
                             goal, threshold="0", two_step=two_step, solver="z3",
-                            bound=1, path_strategy=path_strategy,
+                            bound=bound, path_strategy=path_strategy,
                             model_template=model_template, time_bound=1,
+                        )
+                        self.assertEqual(completed.returncode, 0, completed.stdout)
+                        self.assertIn(f"status      : {status}", completed.stdout)
+
+    def test_only_the_jump_at_the_deadline_is_exempt_from_the_bound(self):
+        for two_step in (False, True):
+            for path_strategy in ("symbolic", "explicit"):
+                for bound, status in (
+                    (0, "unreachable up to bound 0"),
+                    (1, "reachable at bound 1"),
+                ):
+                    with self.subTest(two_step=two_step, path_strategy=path_strategy, bound=bound):
+                        completed, _ = self.run_model(
+                            "reach (and (phase = 2) (x = 2))",
+                            threshold="0", solver="z3", two_step=two_step,
+                            path_strategy=path_strategy, bound=bound,
+                            model_template=TWO_JUMP_DEADLINE_MODEL, time_bound=2,
                         )
                         self.assertEqual(completed.returncode, 0, completed.stdout)
                         self.assertIn(f"status      : {status}", completed.stdout)
