@@ -126,14 +126,14 @@ for editing, configuration, results, and remote-server connections.
 
 ## Analysis configuration
 
-An analysis requires a model, a discrete STL bound, and a global time bound.
+An analysis requires a model, a discrete bound, and a global time bound.
 For STL model checking, the discrete bound limits mode changes plus
 variable points where an STL subformula changes truth value. For state
-reachability it limits jumps. For every solver, `time-horizon` limits the duration
-of each continuous segment separated by a mode change or STL variable
-point; it defaults to the global `time-bound`. These are modeled time limits,
-not wall-clock execution timeouts. Values may be supplied by
-a model configuration file:
+reachability it counts the jumps and same-mode continuations along the
+trajectory. A continuation can record an observation of the target.
+`time-horizon` limits the duration of each continuous segment and defaults
+to the global `time-bound`. Both values measure time in the model. Use a
+model configuration file to supply these analysis bounds.
 
 ```sh
 stlmc system.model -model-cfg system.cfg

@@ -18,14 +18,14 @@ points.
 Each goal has a separate configuration. The fast regression settings and
 registered expectations are:
 
-| Goal | Time window | Discrete bound | Expected result and finishing bound |
+| Goal | Time window | Discrete bound | Benchmark annotation |
 | --- | --- | --- | --- |
 | `f1` | 1 second | 1 | `satisfied:1` |
 | `f2` | 1 second | 1 | `violated:1` |
 | `f3` | 3 seconds | 4 | `violated:3` |
 | `f4` | 1 second | 2 | `violated:2` |
 | `f5` | 1 second | 0 | `violated:0` |
-| `rebound` | 3 seconds | 1 | `reachable:1` |
+| `rebound` | 3 seconds | 2 | `reachable:2` |
 
 All six goals remain in the full and fast benchmark selections, but are
 excluded from quick release checks because ODE solving can be slow on macOS.
@@ -39,8 +39,11 @@ one-second window and discrete bound `1` at threshold `0.01`; it does not
 establish the formula over unbounded time or all discrete bounds.
 
 The `rebound` reachability target is `x >= 1 and v >= 5`, within three seconds.
-Like the other benchmarks, these cases use the standard runner to compare
-the reported result and finishing bound with the model's expected annotations.
+The composed automaton takes the bounce and then the observer transition to
+`goal` during the rebound. These two transitions give a discrete bound of 2.
+The benchmark runner reads the historical annotation `reachable:2` as
+the dReal result `reachability candidate at bound 2`. It also interprets
+`violated` annotations for dReal as counterexample candidates.
 
 From the repository root:
 

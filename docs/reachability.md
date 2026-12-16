@@ -1,15 +1,7 @@
 # Reachability
 
-STLmc counts each boundary between continuous segments against the
-reachability bound. A boundary can be a declared jump or a continuation that
-keeps the same mode and state. Bound zero checks one continuous segment.
-The search stops at the first bound that contains a witness.
-
-`time-horizon` caps each continuous segment for every solver backend.
-A 30-second flow with a 20-second cap needs at least one continuation. If the
-goal also requires a jump after that flow, the path needs at least two
-boundaries. Unlike STL's fixed-end time window, a reachability witness may
-finish before `time-bound`.
+STLmc checks whether some bounded trajectory of a hybrid automaton reaches
+a state that satisfies a target predicate.
 
 ## Writing a query
 
@@ -31,13 +23,48 @@ A reach target must be a state formula. STL temporal operators such as `<>`,
 `[]`, `U`, and `R` are rejected because they describe traces rather than a
 set of target states.
 
-## Semantics
+## Observer construction
 
-For every bound, STLMC asks whether a valid hybrid execution contains a state
-that satisfies the target. A state may occur at the beginning or end of any
-continuous segment. Segment durations are symbolic, so an endpoint can be
-placed at an interior time of a flow; the target is not restricted to a fixed
-sampling grid.
+For a system `H` and a target predicate `P`, STLmc composes `H` with an
+observer `A` that has modes `init` and `goal`. This is the untimed
+case of the construction in [SCP §6.3.2](https://doi.org/10.1016/j.scico.2025.103332).
+
+The observer starts in `goal` if `P` holds in a valid initial state. On a
+system jump, an observer in `init` enters `goal` if `P` holds after the reset.
+When `P` holds during a flow, the solver can place a continuation at that
+time. The continuation keeps the system mode and state and lets the observer
+enter `goal`.
+
+For a path with `k` transitions, the SMT query combines the trajectory
+constraints for the composed automaton with the condition that some mode
+along the path has observer component `goal`. The path has `k + 1` continuous
+segments, corresponding to the paper's `n` indexed modes.
+
+$$
+\Phi_{\mathrm{TRJ}}^{H\parallel A}(k)
+\;\land\;
+\bigvee_{j=0}^{k}\bigl(m_j^A = \mathrm{goal}\bigr).
+$$
+
+STLmc represents the observer component with a Boolean flag. Once the
+observer enters `goal`, it stays there, so the query can check the flag at
+the last mode of the path.
+
+## Discrete and time bounds
+
+The discrete bound counts the boundaries between segments of the composed
+path. A system jump and an observer transition at that jump share one
+boundary. When the observer enters `goal` during a flow, that observation
+creates a boundary of its own. At bound zero the path has a single segment,
+so the observer can reach `goal` through its initial mode. The search stops
+when it finds a witness or dReal reports a reachability candidate.
+
+`time-horizon` caps each continuous segment. Suppose the system flows
+without jumping and the target first holds at 30 seconds. With a 20-second
+cap, the path needs a continuation before the target and another at the
+observation time. A reachability witness can end before `time-bound`. Each
+continuous segment has positive duration, so the observer enters `goal`
+strictly before `time-bound`.
 
 The configured `threshold` is applied to the reach target as a delta
 relaxation. For example, with threshold `0.1`, `x >= 5` is checked as
@@ -55,12 +82,14 @@ the two-step abstraction/refinement algorithm.
 
 ## Results and witnesses
 
-The final status is one of:
+| Status | Meaning |
+| --- | --- |
+| `reachable at bound k` | The solver found a witness with `k` transitions. |
+| `reachability candidate at bound k` | dReal returned a delta-satisfiable query. |
+| `unreachable up to bound k` | The solver ruled out witnesses within the checked bounds. |
+| `unknown up to bound k` | A solver could not decide one of the checks. |
 
-- `reachable at bound k`: a witness was found with `k` segment boundaries;
-- `unreachable up to bound k`: no witness exists within the checked bounds;
-- `unknown up to bound k`: a solver could not decide one of the checks.
-
-With result generation enabled (`visualize = "true"` or `-visualize`), a
-reachable query writes a `.witness` assignment and its visualization `.cfg`.
-Normal model checking continues to use the `.counterexample` suffix.
+With result generation enabled (`visualize = "true"` or `-visualize`),
+STLmc saves a `.witness` assignment and a visualization `.cfg` for a witness
+or a dReal candidate. The saved candidate records its delta-sat status.
+STL model checking uses the `.counterexample` suffix.

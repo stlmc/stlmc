@@ -6,9 +6,10 @@ choices are independent and are composed by the model-checking algorithm.
 For STL model checking, `bound` limits the combined number of mode changes and
 STL variable points. A variable point splits a continuous trajectory when a
 subformula changes truth value. `time-horizon` limits the duration of every
-continuous segment. In a state reachability query, a same-mode continuation
-can split a flow to satisfy this cap and consumes one bound slot, as does
-each declared jump.
+continuous segment. The bound for a [state reachability query](reachability.md)
+counts the boundaries in the composed trajectory. A boundary can be a
+system jump or a continuation of the system flow. A continuation can satisfy
+the duration cap or let the observer record the target.
 The segment duration limit is a common arithmetic constraint for every
 solver. Both scenario generation and final refinement retain it; unsat-core
 generalization cannot remove it from the final query.
