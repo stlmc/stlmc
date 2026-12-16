@@ -49,7 +49,7 @@ def write_counterexample_text(
         heading, "=" * len(heading), "",
         "goal: {}".format(formula_label),
         "formula: {}".format(model_text(expanded_formula)),
-        "bound: {}".format(displayed_bound), "delta: {}".format(delta),
+        "bound: {}".format(displayed_bound), "threshold: {}".format(delta),
     ]
     if const_dict:
         lines.extend(["", "Constants", "---------"])

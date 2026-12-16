@@ -90,14 +90,20 @@ assert 'bokeh' not in sys.modules
             artifact = Path("deadline.witness")
             dump_artifact(artifact, (
                 assignment, model.modules, model.mode_var_dict, model.prop_dict,
-                model.range_dict, props, goals[2][0], "deadline", 0.0,
+                model.range_dict, props, goals[2][0], "deadline", 0.25,
                 model.init, model.const_dict,
-            ), metadata={"kind": "witness", "bound": 0})
+            ), metadata={
+                "kind": "witness", "bound": 0,
+                "solver_status": "delta-sat", "delta": 0.001,
+            })
 
             sys.argv = ["stlmc-vis", str(artifact), "-output", "text"]
             assert main() is None
             output = Path(str(artifact) + ".txt").read_text()
-            assert "bound: 0" in output.splitlines(), output
+            lines = output.splitlines()
+            assert "bound: 0" in lines, output
+            assert "threshold: 0.25" in lines, output
+            assert not any(line.startswith("delta:") for line in lines), output
             _, heading, terminal = output.partition("Terminal state")
             assert heading, output
             assert "phase = 1" in terminal, terminal
