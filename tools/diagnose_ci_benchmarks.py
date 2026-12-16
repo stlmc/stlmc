@@ -16,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (('bouncing-ball-ode', 'ball', 'f3', 3),
          ('bouncing-ball-ode', 'ball', 'f4', 2),
          ('tank-bounded-ode', 'tank', 'f1', 1))
-RESULT = re.compile(r'status\s*:\s*(violated|satisfied|unknown)(?: at| up to)? bound (\d+)')
+RESULT = re.compile(
+    r'status\s*:\s*(violated|satisfied|counterexample candidate|unknown)(?: at| up to)? bound (\d+)'
+)
 
 
 def file_info(path):

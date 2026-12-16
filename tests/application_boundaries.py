@@ -97,6 +97,23 @@ print(json.dumps([list(map(hash, leaves)), hash(formula),
         self.assertEqual(result[-1], {"x": 1})
         self.assertEqual(len(result), 4)
 
+    def test_delta_candidate_is_not_an_exact_witness(self):
+        result = AlgorithmResult(
+            SearchStatus.CANDIDATE_FOUND, 0.1, 2, {"x": 1}, "Unknown",
+            delta="0.001",
+        )
+        for reachability, label in (
+            (False, "counterexample candidate"),
+            (True, "reachability candidate"),
+        ):
+            with self.subTest(reachability=reachability):
+                outcome = interpret_algorithm_result(result, reachability)
+                self.assertEqual(outcome.status, label)
+                self.assertTrue(outcome.has_candidate)
+                self.assertFalse(outcome.has_witness)
+        self.assertEqual(result.delta, "0.001")
+        self.assertEqual(tuple(result), ("Unknown", 0.1, 2, {"x": 1}))
+
     def test_solver_result_exposes_typed_status_compatibly(self):
         self.assertIs(SolveResult("False", None).status, SolverStatus.SAT)
         self.assertIs(SolveResult("True", None).status, SolverStatus.UNSAT)

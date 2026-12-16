@@ -43,6 +43,8 @@ class CiBenchmarkDiagnosticTest(unittest.TestCase):
 
     def test_expected_status_parser_and_fixed_case_selection(self):
         self.assertEqual(TOOL.RESULT.search('status : violated at bound 3').groups(), ('violated', '3'))
+        candidate = TOOL.RESULT.search('status : counterexample candidate at bound 3')
+        self.assertEqual(candidate.groups(), ('counterexample candidate', '3'))
         self.assertEqual([case[3] for case in TOOL.CASES], [3, 2, 1])
         self.assertEqual(len(TOOL.CASES), 3)
 

@@ -102,6 +102,34 @@ class GoalExecutorTest(unittest.TestCase):
         self.assertEqual(len(printer.finished), 2)
         self.assertEqual([item[0] for item in printer.finished], ["satisfied", "satisfied"])
 
+    @mock.patch("stlmc.application.workflow.write_verification_artifacts")
+    @mock.patch("stlmc.application.workflow.validate_formula_solver_support")
+    def test_delta_sat_is_reported_and_saved_as_a_candidate(self, validate, write):
+        for reach, status, delta in (
+                (False, "counterexample candidate", "0.001"),
+                (True, "reachability candidate", None)):
+            with self.subTest(reach=reach):
+                result = AlgorithmResult(
+                    SearchStatus.CANDIDATE_FOUND, 0.1, 1, {"x": "1"},
+                    legacy_status="Unknown", delta=delta,
+                )
+                prepared = prepared_run(FakeAlgorithm([result]), [StlGoal(Bool("p"))])
+                prepared.options.reach = reach
+                prepared.options.solver = "dreal"
+                prepared.options.visualize = True
+                printer = FakePrinter()
+                write.return_value = ("candidate", "candidate.cfg")
+
+                GoalExecutor().execute(prepared, printer)
+
+                self.assertEqual(printer.finished[0][:2], (status, 1))
+                self.assertEqual(printer.finished[0][4], "at bound 1")
+                guarantee = "SMT query is delta-satisfiable"
+                if delta is not None:
+                    guarantee += " (delta = 0.001)"
+                self.assertEqual(printer.finished[0][-1], guarantee)
+                self.assertEqual(write.call_args.kwargs, {"candidate": True, "delta": delta})
+
     @mock.patch("stlmc.application.workflow.validate_formula_solver_support")
     def test_failed_goal_still_clears_model_state(self, validate):
         goal = StlGoal(Bool("p"))

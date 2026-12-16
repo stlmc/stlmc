@@ -248,37 +248,30 @@ class TwoStepAlgorithm(Algorithm):
                 )
                 total_time += scenario_time
                 bound_scenarios += self.last_scenario_count
+                elapsed = total_time
+                if not result:
+                    result, result_model = self.runner.wait_and_check_sat(
+                        lambda completed: printer.scenario_progress(
+                            b, **self.runner.progress_snapshot()
+                        )
+                    )
+                    elapsed = self.runner.time
                 if result:
+                    sat_kind = getattr(result_model, "sat_kind", "sat")
+                    is_candidate = sat_kind == "delta-sat"
+                    witness_label = "witness" if is_reach else "counterexample"
+                    legacy_status = "True" if is_reach else "False"
                     printer.bound_finished(
-                        b, "sat", time.monotonic() - bound_started,
-                        scenarios=bound_scenarios,
-                        constraint_size=total_size,
+                        b, sat_kind, time.monotonic() - bound_started,
+                        scenarios=bound_scenarios, constraint_size=total_size,
                         found_scenario=self.runner.winning_scenario,
-                        witness_label="witness" if is_reach else "counterexample",
+                        witness_label="candidate" if is_candidate else witness_label,
                     )
                     return AlgorithmResult(
-                        SearchStatus.WITNESS_FOUND, total_time, finished_bound,
-                        result_model.get_assignments(),
-                        "True" if is_reach else "False",
-                    )
-
-                runner_result, runner_model = self.runner.wait_and_check_sat(
-                    lambda completed: printer.scenario_progress(
-                        b, **self.runner.progress_snapshot()
-                    )
-                )
-                if runner_result:
-                    printer.bound_finished(
-                        b, "sat", time.monotonic() - bound_started,
-                        scenarios=bound_scenarios,
-                        constraint_size=total_size,
-                        found_scenario=self.runner.winning_scenario,
-                        witness_label="witness" if is_reach else "counterexample",
-                    )
-                    return AlgorithmResult(
-                        SearchStatus.WITNESS_FOUND, self.runner.time,
-                        finished_bound, runner_model.get_assignments(),
-                        "True" if is_reach else "False",
+                        SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
+                        elapsed, finished_bound, result_model.get_assignments(),
+                        legacy_status="Unknown" if is_candidate else legacy_status,
+                        delta=getattr(result_model, "delta", None),
                     )
             printer.bound_finished(
                 b, "unknown" if self.runner.had_unknown else "unsat",

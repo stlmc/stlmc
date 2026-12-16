@@ -16,6 +16,9 @@ def remove_prefix(src_str, prefix):
 
 
 class Assignment:
+    sat_kind = "sat"
+    delta = None
+
     @abc.abstractmethod
     def get_assignments(self):
         pass

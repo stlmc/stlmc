@@ -167,8 +167,10 @@ class GoalExecutor:
             raise
         elapsed = time.monotonic() - started
 
+        delta = None
         if isinstance(raw_result, AlgorithmResult):
             result = raw_result
+            delta = result.delta
             outcome = interpret_algorithm_result(result.status, is_reach)
             finished_bound = result.finished_bound
             assignment = result.assignment
@@ -178,25 +180,30 @@ class GoalExecutor:
 
         artifact_file = None
         artifact_config = None
-        if outcome.has_witness and options.visualize:
+        has_assignment = outcome.has_witness or outcome.has_candidate
+        if has_assignment and options.visualize:
             artifact_file, artifact_config = write_verification_artifacts(
                 prepared.file_name, finished_bound, label, options.solver,
                 is_reach, assignment, prepared.model,
                 prepared.proposition_definitions, goal, options.threshold,
+                candidate=outcome.has_candidate, delta=delta,
             )
-        scope = ("at bound {}" if outcome.has_witness else "up to bound {}").format(
+        scope = ("at bound {}" if has_assignment else "up to bound {}").format(
             finished_bound
         )
+        guarantee = None
+        if outcome.has_candidate:
+            guarantee = "SMT query is delta-satisfiable"
+            if delta is not None:
+                guarantee += " (delta = {})".format(delta)
+        elif outcome.status == "satisfied":
+            guarantee = (
+                "no counterexample in the bounded search; rho >= {}, with "
+                "strict robustness guaranteed below that threshold"
+            ).format(options.threshold)
         printer.run_finished(
             outcome.status, finished_bound, elapsed, formula, scope,
-            artifact_file, artifact_config,
-            (
-                "no counterexample in the bounded search; rho >= {}, with "
-                "strict robustness guaranteed below that threshold".format(
-                    options.threshold
-                )
-                if outcome.status == "satisfied" else None
-            ),
+            artifact_file, artifact_config, guarantee,
         )
 
 

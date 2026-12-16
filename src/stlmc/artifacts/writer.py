@@ -7,7 +7,8 @@ from .codec import dump_artifact
 
 def write_verification_artifacts(
         model_file, bound, label, solver_name, reachability,
-        assignment, model, proposition_definitions, goal, threshold):
+        assignment, model, proposition_definitions, goal, threshold,
+        *, candidate=False, delta=None):
     """Persist a witness/counterexample and its visualization configuration."""
     output_name = "{}_b{}_{}_{}".format(
         Path(model_file).stem, bound, label, solver_name
@@ -16,17 +17,20 @@ def write_verification_artifacts(
     artifact_path = "{}.{}".format(output_name, suffix)
     config_path = "{}.cfg".format(output_name)
 
-    dump_artifact(artifact_path, (
-        assignment, model.modules, model.mode_var_dict, model.prop_dict,
-        model.range_dict, proposition_definitions, goal.get_formula(),
-        label, float(threshold), model.init, model.const_dict,
-    ), metadata={
+    metadata = {
         "kind": suffix,
         "model": Path(model_file).name,
         "bound": bound,
         "goal": label,
         "solver": solver_name,
-    })
+    }
+    if candidate:
+        metadata.update(solver_status="delta-sat", delta=delta)
+    dump_artifact(artifact_path, (
+        assignment, model.modules, model.mode_var_dict, model.prop_dict,
+        model.range_dict, proposition_definitions, goal.get_formula(),
+        label, float(threshold), model.init, model.const_dict,
+    ), metadata=metadata)
 
     expanded_formula = substitution(
         goal.get_formula(), proposition_definitions

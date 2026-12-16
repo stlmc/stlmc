@@ -131,13 +131,16 @@ dreal {{
             artifacts = sorted(path.name for path in work.glob("reach_b0_*") )
             return completed, artifacts
 
-    def test_reachable_at_zero_jump_bound(self):
+    def test_dreal_reports_candidate_at_zero_jump_bound(self):
         completed, _ = self.run_model(
             "reach (and (x >= 4) (x <= 6))"
         )
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("query       : reachability goal", completed.stdout)
-        self.assertIn("status      : reachable at bound 0", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 0", completed.stdout)
+
+        self.assertIn("query=delta-sat", completed.stdout)
+        self.assertIn("guarantee   : SMT query is delta-satisfiable (delta = 0.001)", completed.stdout)
 
     def test_unknown_goal_label_reports_available_labels(self):
         completed, _ = self.run_model(
@@ -153,7 +156,7 @@ dreal {{
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("status      : unreachable up to bound 0", completed.stdout)
 
-    def test_search_stops_at_first_reachable_jump_bound(self):
+    def test_search_stops_at_first_candidate_bound(self):
         completed, _ = self.run_model(
             "reach (not active)", bound=2
         )
@@ -161,14 +164,14 @@ dreal {{
         self.assertIn("bound=0", completed.stdout)
         self.assertIn("bound=1", completed.stdout)
         self.assertNotIn("bound=2", completed.stdout)
-        self.assertIn("status      : reachable at bound 1", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 1", completed.stdout)
 
     def test_threshold_relaxes_reach_target(self):
         completed, _ = self.run_model(
             "reach (x >= 10.5)", threshold="0.6"
         )
         self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertIn("status      : reachable at bound 0", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 0", completed.stdout)
 
     def test_two_step_uses_same_reach_semantics(self):
         completed, _ = self.run_model(
@@ -176,8 +179,8 @@ dreal {{
         )
         self.assertEqual(completed.returncode, 0, completed.stdout)
         self.assertIn("algorithm   : two-step reachability", completed.stdout)
-        self.assertIn("status      : reachable at bound 0", completed.stdout)
-        self.assertIn("witness=scenario", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 0", completed.stdout)
+        self.assertIn("candidate=scenario", completed.stdout)
         self.assertNotIn("counterexample=scenario", completed.stdout)
 
     def test_two_step_flushes_partial_solver_batch(self):
@@ -187,7 +190,7 @@ dreal {{
             solver_batch_size=8,
         )
         self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertIn("status      : reachable at bound 0", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 0", completed.stdout)
 
     def test_two_step_preserves_disjunctive_jump_resets(self):
         goals = (
@@ -203,7 +206,7 @@ dreal {{
                     )
                     self.assertEqual(completed.returncode, 0, completed.stdout)
                     self.assertIn(
-                        "status      : reachable at bound 1", completed.stdout
+                        "status      : reachability candidate at bound 1", completed.stdout
                     )
 
             with self.subTest(two_step=two_step, goal="middle reset"):
@@ -228,7 +231,7 @@ dreal {{
                     path_strategy="explicit",
                 )
                 self.assertEqual(completed.returncode, 0, completed.stdout)
-                self.assertIn("status      : reachable at bound 1", completed.stdout)
+                self.assertIn("status      : reachability candidate at bound 1", completed.stdout)
 
     def test_explicit_paths_support_stl_one_step_and_two_step(self):
         for two_step in (False, True):
@@ -241,16 +244,15 @@ dreal {{
                 self.assertEqual(completed.returncode, 0, completed.stdout)
                 self.assertIn("status      : satisfied up to bound 0", completed.stdout)
 
-    def test_supported_solvers_agree_on_reachable_target(self):
+    def test_supported_solvers_report_reachability_with_their_guarantees(self):
         for solver in ("cvc5", "z3", "yices", "dreal"):
             with self.subTest(solver=solver):
                 completed, _ = self.run_model(
                     "reach (and (x >= 4) (x <= 6))", solver=solver
                 )
                 self.assertEqual(completed.returncode, 0, completed.stdout)
-                self.assertIn(
-                    "status      : reachable at bound 0", completed.stdout
-                )
+                status = "reachability candidate" if solver == "dreal" else "reachable"
+                self.assertIn(f"status      : {status} at bound 0", completed.stdout)
 
     def test_reach_option_rejects_temporal_goal(self):
         completed, _ = self.run_model(
@@ -265,7 +267,7 @@ dreal {{
     def test_reach_option_wraps_an_ordinary_state_goal(self):
         completed, _ = self.run_model("x >= 4", extra_args=("-reach",))
         self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertIn("status      : reachable at bound 0", completed.stdout)
+        self.assertIn("status      : reachability candidate at bound 0", completed.stdout)
 
     def test_reachable_query_writes_witness_artifact(self):
         completed, artifacts = self.run_model(

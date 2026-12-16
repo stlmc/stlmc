@@ -17,7 +17,7 @@ export function summarize(progress = {}, state, maximum, now = Date.now() / 1000
   if (!active) stage = {completed: 'Analysis complete', cancelled: 'Analysis stopped', timed_out: 'Time limit reached', failed: 'Analysis failed', interrupted: 'Analysis interrupted'}[state] || state;
   else if (state === 'stopping') stage = 'Stopping analysis';
   else if (latest.event === 'run_finished') stage = 'Verification finished — preparing output';
-  else if (latest.event === 'bound_finished' && (String(data.result).toLowerCase() === 'sat' || Number(data.bound) >= max)) stage = goal + ' — finalizing result';
+  else if (latest.event === 'bound_finished' && (['sat', 'delta-sat'].includes(String(data.result).toLowerCase()) || Number(data.bound) >= max)) stage = goal + ' — finalizing result';
   else {
     const bound = Math.max(latest.event === 'bound_finished' ? Number(data.bound) + 1 : 0, Number(scenario?.bound || 0));
     stage = goal + ' — preparing / checking bound ' + bound + ' of ' + max;

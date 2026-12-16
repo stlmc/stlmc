@@ -136,7 +136,9 @@ class OneStepAlgorithm(Algorithm):
 
             total_time += goal_time
             solver_result = {
-                "False": "sat", "True": "unsat", "Unknown": "unknown"
+                "False": getattr(found_assignment, "sat_kind", "sat"),
+                "True": "unsat",
+                "Unknown": "unknown",
             }.get(bound_result, "unknown")
             printer.bound_finished(
                 b, solver_result, time.monotonic() - bound_started,
@@ -144,13 +146,14 @@ class OneStepAlgorithm(Algorithm):
             )
 
             finished_bound = b
-            # stop when find false
             if bound_result == "False":
-                # for reach case, we should translate the result in the opposite way
+                is_candidate = solver_result == "delta-sat"
+                legacy_status = "True" if is_reach else "False"
                 return AlgorithmResult(
-                    SearchStatus.WITNESS_FOUND, total_time, finished_bound,
-                    found_assignment.get_assignments(),
-                    "True" if is_reach else "False",
+                    SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
+                    total_time, finished_bound, found_assignment.get_assignments(),
+                    legacy_status="Unknown" if is_candidate else legacy_status,
+                    delta=getattr(found_assignment, "delta", None),
                 )
 
             if len(path_candidates) == 0:

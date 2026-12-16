@@ -1,9 +1,11 @@
 import os
 import platform
+import re
 import subprocess
 import tempfile
 import threading
 import time
+from decimal import Decimal
 from functools import singledispatch
 from typing import List
 
@@ -48,8 +50,10 @@ class DrealInterval(RealVal):
 
 
 class DrealAssignment(Assignment):
-    def __init__(self, _dreal_model):
+    def __init__(self, _dreal_model, *, sat_kind="sat", delta=None):
         self._dreal_model = _dreal_model
+        self.sat_kind = sat_kind
+        self.delta = delta
 
     # solver_model_to_generalized_model
     def get_assignments(self):
@@ -315,6 +319,7 @@ class dRealSolver(JobSolver):
         stdout_text = stdout.decode(errors="replace")
         stderr_text = stderr.decode(errors="replace")
         error_message = None
+        delta = None
         if returncode != 0:
             result = SolverStatus.UNKNOWN
             error_message = "dReal exited with {}: {}".format(
@@ -322,7 +327,14 @@ class dRealSolver(JobSolver):
             )
         elif stdout_text.startswith("Solution:\n"):
             result = SolverStatus.SAT
-        elif "unsat" in stdout_text:
+            precision = re.search(
+                r"(?m)^delta-sat[ \t]+with[ \t]+delta[ \t]*=[ \t]*"
+                r"((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[ \t]*$",
+                stdout_text,
+            )
+            if precision:
+                delta = str(Decimal(precision.group(1)).normalize())
+        elif re.search(r"(?m)^[ \t]*unsat[ \t]*$", stdout_text):
             result = SolverStatus.UNSAT
         else:
             result = SolverStatus.UNKNOWN
@@ -338,9 +350,11 @@ class dRealSolver(JobSolver):
             line for line in (model_text + "\n" + stderr_text).splitlines()
             if line
         ]
-        return SolveResult(
-            result, DrealAssignment(model_lines), error=error_message
+        assignment = DrealAssignment(
+            model_lines, sat_kind="delta-sat" if result is SolverStatus.SAT else "sat",
+            delta=delta,
         )
+        return SolveResult(result, assignment, error=error_message)
 
     @staticmethod
     def _cleanup_solver_input(path):

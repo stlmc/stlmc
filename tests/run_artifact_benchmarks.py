@@ -21,7 +21,7 @@ DREAL_EXECUTABLE = os.environ.get(
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RESULT_PATTERN = re.compile(
     r"^\s*status\s*:\s*"
-    r"(satisfied|violated|reachable|unreachable|unknown)\s+"
+    r"(satisfied|violated|reachable|unreachable|unknown|counterexample candidate|reachability candidate)\s+"
     r"(?:at|up to) bound\s+(\d+)\s*$",
     re.MULTILINE,
 )
@@ -91,7 +91,16 @@ def load_expected_result(case):
             annotation.group(1)
         )
     }
-    return expected.get(label)
+    result = expected.get(label)
+    if result is not None and configured_solver(case) == "dreal":
+        # The annotations use the historical labels for dReal's candidate responses.
+        status, bound = result
+        candidate_status = {
+            "violated": "counterexample candidate",
+            "reachable": "reachability candidate",
+        }
+        return candidate_status.get(status, status), bound
+    return result
 
 
 def configured_solver(case):
