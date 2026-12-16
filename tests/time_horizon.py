@@ -154,12 +154,12 @@ raise SystemExit(code)
                         result = subprocess.run(
                             [sys.executable, "-B", "-c", probe, str(path), "-reach", "-two-step",
                              "-path-strategy", strategy, "-solver", "z3",
-                             "-bound", "0", "-time-bound", "1", "-time-horizon", "1"],
+                             "-bound", "1", "-time-bound", "1", "-time-horizon", "1"],
                             cwd=temporary, capture_output=True, text=True, check=True, timeout=15,
                             env=dict(os.environ, PYTHONPATH=str(ROOT / "src"), REFINED=refined,
                                      STLMC_DISABLE_UPDATE_CHECK="1"),
                         )
-                        self.assertIn("unreachable up to bound 0", result.stdout)
+                        self.assertIn("unreachable up to bound 1", result.stdout)
                         match = re.search(r"^CONCRETE_CALLS=(\d+)$", result.stdout, re.MULTILINE)
                         self.assertIsNotNone(match, result.stdout)
                         counts.append(int(match[1]))
@@ -277,8 +277,11 @@ class TimeHorizonIntegrationTest(unittest.TestCase):
                 for path in ('symbolic', 'explicit'):
                     for reach in (False, True):
                         with self.subTest(backend=backend, two_step=two_step, path=path, reach=reach):
-                            self.assertEqual(self.run_case(backend, two_step, reach, path),
-                                             ('reachable' if reach else 'violated', 1))
+                            expected = ('reachable', 2) if reach else ('violated', 1)
+                            self.assertEqual(
+                                self.run_case(backend, two_step, reach, path, bound=expected[1]),
+                                expected,
+                            )
 
     def test_reach_counts_continuations_with_and_without_model_jumps(self):
         flowing = MODEL.replace("[0, 3]", "[0, 40]").replace("x <= 3", "x <= 40")
@@ -302,8 +305,8 @@ goal: GOAL;
         for two_step in (False, True):
             for path in ('symbolic', 'explicit'):
                 for model, goal, bound, expected in (
-                    (flowing, 'reach (x >= 30)', 0, ('unreachable', 0)),
-                    (flowing, 'reach (x >= 30)', 1, ('reachable', 1)),
+                    (flowing, 'reach (x >= 30)', 1, ('unreachable', 1)),
+                    (flowing, 'reach (x >= 30)', 2, ('reachable', 2)),
                     (accepting, 'reach (modeId = 1)', 1, ('unreachable', 1)),
                     (accepting, 'reach (modeId = 1)', 2, ('reachable', 2)),
                 ):
@@ -325,8 +328,14 @@ goal: GOAL;
         for reach in (False, True):
             for preprocess in (False, True):
                 with self.subTest(reach=reach, preprocess=preprocess):
-                    self.assertEqual(self.run_case('z3', True, reach=reach, audit=True, preprocess=preprocess),
-                                     ('reachable' if reach else 'violated', 1))
+                    expected = ('reachable', 2) if reach else ('violated', 1)
+                    self.assertEqual(
+                        self.run_case(
+                            'z3', True, reach=reach, audit=True, preprocess=preprocess,
+                            bound=expected[1],
+                        ),
+                        expected,
+                    )
 
     def test_zero_horizon_is_a_valid_bounded_query_not_a_usage_error(self):
         for two_step in (False, True):

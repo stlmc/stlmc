@@ -1,4 +1,4 @@
-# @benchmark.expected(f1=violated:1, f2=satisfied:0, reach=reachable:0)
+# @benchmark.expected(f1=violated:1, f2=satisfied:0, reach=reachable:1)
 # @benchmark.fast(f1, f2, reach)
 [-1e10, 1e10] x1;
 [-1e10, 1e10] x2;

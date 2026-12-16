@@ -78,7 +78,8 @@ class EmptyModel(Model):
 
 
 class StlMC(Model):
-    def __init__(self, mode_var_dict, range_dict, const_dict, raw_prop_dict, modules, init, init_mode=None):
+    def __init__(self, mode_var_dict, range_dict, const_dict, raw_prop_dict, modules, init,
+                 init_mode=None, *, reach_target=None):
         super().__init__()
         # key : string, value : object
         self.mode_var_dict = mode_var_dict
@@ -87,18 +88,45 @@ class StlMC(Model):
         self.const_dict = const_dict
         self.modules = modules
         self.init = init
+        self._reach_target = reach_target
+        self._reached = None
+        if reach_target is not None:
+            self._reached = Bool("reach@goal")
+            self.mode_var_dict = {**mode_var_dict, self._reached.id: self._reached}
+            self.init = And([init, Eq(self._reached, reach_target)])
+
         self.next_str = "##$%^&$%^&##'"
         self._next_variables = {
             variable: type(variable)(variable.id + self.next_str)
-            for variable in (*mode_var_dict.values(), *range_dict)
+            for variable in (*self.mode_var_dict.values(), *range_dict)
         }
-        # Both encodings use this identity relation to subdivide a flow.
-        # It stays separate from the model-declared jump lists.
+        # A flow split preserves the plant state. The observer can accept at
+        # that split through the same update used on a declared jump.
         self._variable_point_transition = And([
-            Eq(next_variable, variable) for variable, next_variable in self._next_variables.items()
+            Eq(self._next_variables[variable], variable)
+            for variable in (*mode_var_dict.values(), *range_dict)
         ])
         self.is_stl_reach = False
         self.init_mode = init_mode
+
+    def with_reach_observer(self, target):
+        """Build the product with a two-state observer for an untimed target."""
+        return StlMC(
+            self.mode_var_dict, self.range_dict, self.const_dict, self.prop_dict,
+            self.modules, self.init, self.init_mode, reach_target=target,
+        )
+
+    def reached_at(self, bound):
+        return Bool("{}_{}".format(self._reached.id, bound))
+
+    def _reach_observer_update(self, bound):
+        # The destination is the observed state on both declared jumps and
+        # flow splits. On a jump this is the state after the plant reset.
+        destination = make_dict(
+            bound + 1, self.mode_var_dict, self.range_dict, self.const_dict, "_0",
+        )
+        hit = substitution(self._reach_target, destination)
+        return Eq(self.reached_at(bound + 1), Or([self.reached_at(bound), hit]))
 
     def gen_reach_condition(self):
         self.is_stl_reach = True
@@ -202,62 +230,34 @@ class StlMC(Model):
 
     def make_invariant_consts(self, bound, integrals):
         track_dict = dict()
-
         invariant_children = list()
-        index = 0
-        op_dict = {'bool': Bool, 'int': Int, 'real': Real}
-        substitute_dict = dict()
-        for mode_var_id in self.mode_var_dict:
-            mode_var = self.mode_var_dict[mode_var_id]
-            # add bounded info
-            substitute_dict[mode_var] = op_dict[mode_var.type](mode_var_id + "_" + str(bound))
+        start_state = make_dict(
+            bound, self.mode_var_dict, self.range_dict, self.const_dict, "_0",
+        )
 
         for module_index, mode_module in enumerate(self.modules):
-            invariant_constraint = mode_module["inv"]
-            transformed_inv_const, inv_prop_dict = make_dictionary_for_invariant(invariant_constraint,
-                                                                                 dict())
-            mode_const = mode_module["mode"]
-            mode_const_bound = substitution(mode_const, substitute_dict).children
-            # generate new dict for invariant constraint
-            new_mode_var_dict = self.mode_var_dict.copy()
-            for invariant_var in inv_prop_dict:
-                new_mode_var_dict[invariant_var.id] = invariant_var
-            new_substitute_dict = make_dict(bound, new_mode_var_dict, self.range_dict, self.const_dict, "_0")
-            new_substitute_dict_t = make_dict(bound, new_mode_var_dict, self.range_dict, self.const_dict, "_t")
-            # generate Forall consts for invariant
-            integral = integrals[index]
-
-            invariant_sub_children = list()
-
-            new_dict = dict()
-            for inv_index, invariant_var in enumerate(inv_prop_dict):
+            invariant, atoms = make_dictionary_for_invariant(mode_module["inv"], {})
+            integral = integrals[module_index]
+            invariant_substitution = start_state.copy()
+            for inv_index, (placeholder, atom) in enumerate(atoms.items()):
                 track_v = Bool("m_{}@inv^{}_{}".format(module_index, inv_index, bound))
-
-                const = inv_prop_dict[invariant_var]
                 # Keep every namespace component complete and delimited:
                 # truncating bound/atom indices aliases 10 with 0/1 and
                 # silently overwrites earlier Forall definitions.
-                inv_boolean = "invAtomicID_m{}_i{}_{}".format(
-                    module_index, inv_index, bound)
-                bound_applied_const = substitution(const, new_substitute_dict)
-                self.boolean_abstract[Bool(inv_boolean)] = Forall(integral.current_mode_number,
-                                                                  Real('tau_' + str(bound + 1)),
-                                                                  Real('tau_' + str(bound)),
-                                                                  bound_applied_const, integral)
-                # m_{ module index }@inv^{ invariant index }_{ bound }
-                track_dict[track_v] = bound_applied_const
-                new_dict[invariant_var] = And([Bool(inv_boolean), bound_applied_const])
+                inv_boolean = Bool("invAtomicID_m{}_i{}_{}".format(
+                    module_index, inv_index, bound,
+                ))
+                atom_at_start = substitution(atom, start_state)
+                self.boolean_abstract[inv_boolean] = Forall(
+                    integral.current_mode_number, Real('tau_' + str(bound + 1)),
+                    Real('tau_' + str(bound)), atom_at_start, integral,
+                )
+                track_dict[track_v] = atom_at_start
+                invariant_substitution[placeholder] = And([inv_boolean, atom_at_start])
 
-                invariant_sub_children.extend([Bool(inv_boolean), bound_applied_const])
-
-            if len(inv_prop_dict) > 0:
-                pass
-            if len(invariant_sub_children) > 0:
-                result = substitution(transformed_inv_const, new_dict)
-                invariant_children.append(result)
-            else:
-                invariant_children.append(And([BoolVal("True")]))
-            index += 1
+            # Literal and Boolean mode conditions can remain in the
+            # invariant even when there are no flow atoms.
+            invariant_children.append(substitution(invariant, invariant_substitution))
         return invariant_children, track_dict
 
     def _jump_substitution(self, bound):
@@ -357,6 +357,8 @@ class StlMC(Model):
         else:
             jump_consts, jump_track_dict = self.make_jump_consts(k)
             track_dict.update(jump_track_dict)
+            if self._reach_target is not None:
+                result_child.append(self._reach_observer_update(k))
 
         module_consts_children = list()
         for module_index, _ in enumerate(self.modules):

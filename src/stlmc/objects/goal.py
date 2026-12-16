@@ -1,12 +1,11 @@
 import abc
 
 from ..constraints.constraints import (
-    And, BinaryTemporalFormula, Bool, BoolVal, Formula, GloballyFormula,
-    Interval, Leaf, Leq, Lt, NonLeaf, Not, Or, Real, RealVal,
+    And, BinaryTemporalFormula, Formula, GloballyFormula,
+    Interval, Leaf, Leq, Lt, NonLeaf, Not, Real, RealVal,
     UnaryTemporalFormula,
 )
 from ..constraints.logical_normalization import reduce_not
-from ..constraints.model_transform import make_dict
 from ..constraints.robustness_transform import relaxing
 from ..constraints.substitution import substitution
 from ..encoding.time import make_zeno_time_const, make_non_zeno_time_const
@@ -58,51 +57,10 @@ class ReachGoal(Goal):
     def get_formula(self):
         return self.formula
 
-    def make_consts(self, bound, time_bound, delta, model, proposition_dict):
-        def _update_negation_prop(_prop_dict: dict) -> dict:
-            _new_dict = dict()
-            for _p in _prop_dict:
-                _new_dict[_p] = _prop_dict[_p]
-                if isinstance(_p, Bool):
-                    if "newPropDecl_" in _p.id:
-                        _new_dict[Bool("not@{}".format(_p.id))] = reduce_not(Not(_prop_dict[_p]))
-            return _new_dict
-
-        updated_proposition_dict = _update_negation_prop(proposition_dict)
-
-        result = list()
-        # return to original const
-        decoded_consts = substitution(self.formula, updated_proposition_dict)
-        decoded_consts = relaxing(decoded_consts, float(delta))
-        sub_result = list()
-
-        # make goal specific dictionary and substitute it
-        for cur_bound in range(0, bound + 1):
-            goal_dict = make_dict(cur_bound, model.mode_var_dict, model.range_dict, model.const_dict, "_t")
-            goal_dict[Real("tau")] = Real("tau_{}".format(cur_bound + 1))
-            goal_consts = substitution(decoded_consts, goal_dict)
-            sub_result.append(goal_consts)
-        # get time const
-        result.append(Or(sub_result))
-        result.extend(self.time_encoding_function(bound, time_bound))
-
-        return And(result), dict()
-
-    def k_step_consts(self, k, time_bound, delta, model, proposition_dict, is_final=False):
-        # k: bound, not depth
-        if is_final:
-            return BoolVal("True")
-
-        goal_start_dict = make_dict(k, model.mode_var_dict, model.range_dict, model.const_dict, "_0")
-        goal_end_dict = make_dict(k, model.mode_var_dict, model.range_dict, model.const_dict, "_t")
-
-        decoded_consts = substitution(self.formula, proposition_dict)
-        decoded_consts = relaxing(decoded_consts, float(delta))
-
-        start_consts = substitution(decoded_consts, goal_start_dict)
-        end_consts = substitution(decoded_consts, goal_end_dict)
-
-        return Or([start_consts, end_consts])
+    def observe(self, model, proposition_dict, threshold):
+        target = substitution(self.formula, proposition_dict)
+        validate_reach_formula(target)
+        return model.with_reach_observer(relaxing(target, threshold))
 
 
 def validate_reach_formula(formula: Formula):

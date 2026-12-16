@@ -100,8 +100,10 @@ class TwoStepAlgorithm(Algorithm):
             self.runner.kill_all()
 
         self.clear()
-        model.boolean_abstract.clear()
         is_reach = isinstance(goal, ReachGoal)
+        if is_reach:
+            model = goal.observe(model, goal_prop_dict, delta)
+        model.boolean_abstract.clear()
         rates = (uniform_constant_rates(model.modules, model.const_dict)
                  if is_reach and is_generalized and isinstance(model, StlMC) else {})
         timing_probes = (
@@ -209,7 +211,7 @@ class TwoStepAlgorithm(Algorithm):
                 stl_consts.append(BoolVal("True"))
                 stl_time_consts.append(BoolVal("True"))
                 time_order_const = reach_time_ordering(2 * b + 2, tau_max)
-                final_f_k = goal.k_step_consts(b, float(time_bound), delta, model, goal_prop_dict)
+                final_f_k = model.reached_at(b)
                 partition_const = BoolVal("True")
             duration_const = segment_duration_bounds(b, options.time_horizon)
             time_order_const = And([time_order_const, duration_const])

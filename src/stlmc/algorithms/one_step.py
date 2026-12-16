@@ -62,6 +62,7 @@ class OneStepAlgorithm(Algorithm):
 
         is_reach = isinstance(goal, ReachGoal)
         if is_reach:
+            model = goal.observe(model, goal_prop_dict, delta)
             model.gen_reach_condition()
         else:
             model.gen_stl_condition()
@@ -80,9 +81,8 @@ class OneStepAlgorithm(Algorithm):
             model_const = model.make_consts(b)
             goal_started = time.monotonic()
             if is_reach:
-                k_step_goal = goal.k_step_consts(b, float(time_bound), delta, model, goal_prop_dict)
                 time_order_const = reach_time_ordering(2 * b + 2, float(time_bound))
-                stl_const = And([k_step_goal, time_order_const,
+                stl_const = And([model.reached_at(b), time_order_const,
                                  segment_duration_bounds(b, options.time_horizon)])
             else:
                 stl_const = bounded_stl_formula(
