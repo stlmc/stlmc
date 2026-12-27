@@ -178,6 +178,28 @@ dreal {{
             artifacts = sorted(path.name for path in work.glob("reach_b*_*"))
             return completed, artifacts
 
+    def test_dreal_checks_native_ode_range_between_endpoints(self):
+        # x = 2t - t² reaches 1 at t = 1, then returns to 0. As in the
+        # interior-peak smoke case, pin the native solver's integration step.
+        model = """[0, 0.75] x;
+[0, 3] c;
+{{ mode: true; inv: true;
+   flow: d/dt[x] = 2 - 2*c; d/dt[c] = 1;
+   jump:
+}}
+init: x = 0; c = 0;
+goal: {goal};
+"""
+        for two_step in (False, True):
+            with self.subTest(two_step=two_step):
+                result, _ = self.run_model(
+                    "reach c = 2", threshold="0", bound=2, time_bound=3,
+                    two_step=two_step, model_template=model,
+                    extra_args=("-ode-step", "0.01"),
+                )
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("unreachable up to bound 2", result.stdout)
+
     def test_dreal_reports_candidate_at_flow_observation_bound(self):
         completed, _ = self.run_model(
             "reach (and (x >= 4) (x <= 6))", bound=1

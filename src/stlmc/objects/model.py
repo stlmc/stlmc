@@ -1,13 +1,14 @@
 import abc
 
 from ..constraints.constraints import (
-    And, Bool, BoolVal, Eq, Forall, Geq, Gt, Int, Integral, Leq, Lt, Not, Or,
+    And, Bool, BoolVal, Eq, Forall, Int, Integral, Not, Or,
     Real, RealVal,
 )
 from ..constraints.model_transform import (
     make_dict, make_dictionary_for_invariant, make_new_dynamics,
 )
 from ..constraints.substitution import substitution
+from ..encoding.range import RangeEncoding
 
 
 def module_transitions(module):
@@ -74,7 +75,7 @@ class EmptyModel(Model):
 
 class StlMC(Model):
     def __init__(self, mode_var_dict, range_dict, const_dict, raw_prop_dict, modules, init,
-                 *, reach_target=None):
+                 *, reach_target=None, range_encoding=None):
         super().__init__()
         # key : string, value : object
         self.mode_var_dict = mode_var_dict
@@ -83,6 +84,7 @@ class StlMC(Model):
         self.const_dict = const_dict
         self.modules = modules
         self.init = init
+        self.range_encoding = range_encoding or RangeEncoding(range_dict, modules, const_dict)
         self._reach_target = reach_target
         self._reached = None
         if reach_target is not None:
@@ -107,7 +109,7 @@ class StlMC(Model):
         """Build the product with a two-state observer for an untimed target."""
         return StlMC(
             self.mode_var_dict, self.range_dict, self.const_dict, self.prop_dict,
-            self.modules, self.init, reach_target=target,
+            self.modules, self.init, reach_target=target, range_encoding=self.range_encoding,
         )
 
     def reached_at(self, bound):
@@ -137,42 +139,9 @@ class StlMC(Model):
     def is_gen_reach_condition(self):
         return self.is_stl_reach
 
-    @staticmethod
-    def aux_make_range_const(var: Real, range):
-        consts = list()
-        (left_end, left, right, right_end) = range
-
-        if left > -float('inf'):
-            if left_end:
-                chi = Geq(var, RealVal(float(left)), is_range=True)
-            else:
-                chi = Gt(var, RealVal(float(left)), is_range=True)
-            consts.append(chi)
-        if right < float('inf'):
-            if right_end:
-                chi = Leq(var, RealVal(float(right)), is_range=True)
-            else:
-                chi = Lt(var, RealVal(float(right)), is_range=True)
-            consts.append(chi)
-        return consts
-
     def make_range_consts(self, bound):
-        result = list()
-        for i in self.range_dict:
-            init_var = Real(i.id + '_' + str(bound) + '_' + '0')
-            end_var = Real(i.id + '_' + str(bound) + '_' + 't')
-
-            init_const = self.aux_make_range_const(init_var, self.range_dict[i])
-            end_const = self.aux_make_range_const(end_var, self.range_dict[i])
-
-            result.extend(init_const)
-            result.extend(end_const)
-        range_const = And(result)
-        # r@{ bound }
-        track_v = Bool("r@{}".format(bound))
-        track_dict = dict()
-        track_dict[track_v] = range_const
-        return range_const, track_dict
+        constraint = self.range_encoding.endpoint_constraints(bound)
+        return constraint, {Bool(f"r@{bound}"): constraint}
 
     def make_mode_consts(self, bound):
         track_dict = dict()
@@ -236,7 +205,11 @@ class StlMC(Model):
         )
 
         for module_index, mode_module in enumerate(self.modules):
-            invariant, atoms = make_dictionary_for_invariant(mode_module["inv"], {})
+            effective = mode_module["inv"]
+            bounds = self.range_encoding.invariant_conditions(module_index)
+            if bounds:
+                effective = And([effective, *bounds])
+            invariant, atoms = make_dictionary_for_invariant(effective, {})
             integral = integrals[module_index]
             invariant_substitution = start_state.copy()
             for inv_index, (placeholder, atom) in enumerate(atoms.items()):

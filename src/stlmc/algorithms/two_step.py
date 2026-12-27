@@ -609,9 +609,11 @@ class TwoStepAlgorithm(Algorithm):
                     # point would not make progress over a continuous domain.
                     # Preserve the truth values of arithmetic clauses instead,
                     # so the refinement describes the same symbolic region.
-                    concrete_abstraction = (
-                        definitions_for_selected_modes(active_abstraction, model_assignment)
-                        if is_reach else active_abstraction
+                    # An inactive mode can satisfy a range predicate at the
+                    # start state. Its Forall would also require that mode to
+                    # be active, contradicting the selected concrete path.
+                    concrete_abstraction = definitions_for_selected_modes(
+                        active_abstraction, model_assignment
                     )
                     concrete_literals = [
                         Eq(variable, valuation)

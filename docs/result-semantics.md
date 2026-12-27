@@ -49,6 +49,33 @@ the checked bounds. See [Reachability](reachability.md).
 `unknown` is inconclusive. An externally cancelled or timed-out run is also
 inconclusive and must not be treated as `satisfied` or `unreachable`.
 
+## Continuous variable ranges
+
+A declaration such as `[0, 1] x;` limits `x` throughout each flow, including
+its start and its endpoint before a jump. The reset state must also satisfy
+the declaration, even when a reachability witness ends immediately after the
+jump. For example, `[0, 1) x;` excludes a pre-reset value of 1. To allow a
+jump at 1 while requiring `x < 1` during the preceding half-open flow, declare
+`[0, 1] x;` and write `inv: x < 1;` in the source mode.
+
+Endpoint checks suffice for a constant rate or an affine solution that starts
+at the declared initial value. For other flows, STLmc adds the required range
+checks to each mode's invariant. The polynomial encoding can require a split
+where the derivative changes sign, as described in
+[SCP §6.3.1](https://doi.org/10.1016/j.scico.2025.103332). For example,
+`x(t) = 2t - t²` on `[0, 2]` starts and ends at 0 and reaches 1 at time 1.
+It violates `[0, 0.75]` and `[0, 1)`. With `[0, 1]`, the path is valid but
+the encoding may need a same-mode continuation at time 1. This continuation
+counts toward the discrete bound.
+
+For native dReal ODEs, STLmc sends the required interior bounds as
+`forall_t` conditions. Integration settings can affect the result. For
+example, with `x(0) = c(0) = 0`, `dx/dt = 2 - 2c`, `dc/dt = 1`, and
+`[0, 0.75] x;`, the trajectory exceeds the upper bound before `c = 2`.
+The bundled dReal 3 can still return a candidate with automatic step
+selection. Setting `-ode-step 0.01` rules it out in this example. No single
+fixed step guarantees detection of all interior violations.
+
 ## Model validity and feasibility
 
 All results refer to the model supplied, including variable ranges, initial
