@@ -21,9 +21,9 @@ def example(goal=None):
     mode=c.Bool('enabled')
     predicate=c.Geq(x,c.RealVal('1/3'))
     modules=[dict(mode=c.And([mode]),inv=c.And([predicate]),
-                  flow=c.Ode([x],[c.Neg(x)]),jump={predicate:c.And([mode])},jp_d={}),
+                  flow=c.Ode([x],[c.Neg(x)]),jump={predicate:c.And([mode])}),
              dict(mode=c.Not(mode),inv=c.BoolVal('True'),
-                  flow=c.Function([x],[c.Add(x,c.Real('time'))]),jump={},jp_d={})]
+                  flow=c.Function([x],[c.Add(x,c.Real('time'))]),jump={})]
     return ({c.Real('x_0_0'):DrealInterval('0.3333333333333333','0.3333333333333334'),
              c.Real('tau_0'):c.RealVal('1e-20'),c.Int('counter'):c.IntVal('-12345678901234567890'),
              mode:c.BoolVal('False')}, modules, {'enabled':mode}, {mode:predicate},

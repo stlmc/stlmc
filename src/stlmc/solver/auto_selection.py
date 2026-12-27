@@ -52,7 +52,7 @@ def _requires_nonlinear_logic(model, goals, definitions):
     expressions = [model.init, *model.const_dict.values()]
     for module in model.modules:
         expressions.extend([module["mode"], module["inv"], module["flow"]])
-        for guard, reset, _ in module_transitions(module):
+        for guard, reset in module_transitions(module):
             expressions.extend([guard, reset])
     expressions.extend(substitution(goal.get_formula(), definitions) for goal in goals)
     return any(_nonlinear(expression) for expression in expressions)

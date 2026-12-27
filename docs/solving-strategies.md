@@ -45,10 +45,16 @@ Boolean and discrete assignment.
 disjunctions. This is the default.
 
 `path-strategy = "explicit"` enumerates exact hybrid-automaton transition paths
-before continuous solving. A path records selected transitions, not only its
-sequence of modes, so multiple jumps between the same modes remain distinct.
-Explicit enumeration includes same-mode continuations for both STL and
-reachability queries.
+before continuous solving. It considers every mode as a possible initial mode
+and every mode as a possible destination of each declared jump. The initial
+condition, reset, and mode predicates determine which choices are feasible.
+Jumps with the same guard remain distinct. A continuation preserves the mode
+and state in both STL and reachability queries.
+
+For example, if the destination mode requires `modeId = 1`, use `modeId' = 1`
+in the reset to set that variable. A reset containing only `x' = 0` leaves
+`modeId'` unconstrained. The solver may choose any value consistent with the
+destination mode and the other constraints.
 
 Both path strategies support both solving engines:
 

@@ -47,7 +47,7 @@ class StaticLearner:
         for module in self.model.modules:
             model_clause.update(dict.fromkeys(ordered_clause(module["mode"])))
             model_clause.update(dict.fromkeys(ordered_clause(module["inv"])))
-            for guard, _, _ in module_transitions(module):
+            for guard, _ in module_transitions(module):
                 model_clause.update(dict.fromkeys(ordered_clause(guard)))
 
         neg_formula = reduce_not(Not(self.formula))

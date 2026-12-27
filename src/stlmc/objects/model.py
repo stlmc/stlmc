@@ -11,15 +11,10 @@ from ..constraints.substitution import substitution
 
 
 def module_transitions(module):
-    """Return ordered (guard, reset, optional target index) records.
-
-    An explicit sequence preserves repeated guards. Older callers and
-    artifacts may still provide only the guard-keyed jump and target maps.
-    """
+    """Return (guard, reset) pairs in declaration order, including repeated guards."""
     if "transitions" in module:
         return module["transitions"]
-    targets = module.get("jp_d", {})
-    return tuple((guard, reset, targets.get(guard)) for guard, reset in module["jump"].items())
+    return tuple(module["jump"].items())
 
 
 class Model:
@@ -79,7 +74,7 @@ class EmptyModel(Model):
 
 class StlMC(Model):
     def __init__(self, mode_var_dict, range_dict, const_dict, raw_prop_dict, modules, init,
-                 init_mode=None, *, reach_target=None):
+                 *, reach_target=None):
         super().__init__()
         # key : string, value : object
         self.mode_var_dict = mode_var_dict
@@ -107,13 +102,12 @@ class StlMC(Model):
             for variable in (*mode_var_dict.values(), *range_dict)
         ])
         self.is_stl_reach = False
-        self.init_mode = init_mode
 
     def with_reach_observer(self, target):
         """Build the product with a two-state observer for an untimed target."""
         return StlMC(
             self.mode_var_dict, self.range_dict, self.const_dict, self.prop_dict,
-            self.modules, self.init, self.init_mode, reach_target=target,
+            self.modules, self.init, reach_target=target,
         )
 
     def reached_at(self, bound):
@@ -289,7 +283,7 @@ class StlMC(Model):
         for module_index, mode_module in enumerate(self.modules):
             jump_sub_children = list()
 
-            for jump_pre, jump_post, _ in module_transitions(mode_module):
+            for jump_pre, jump_post in module_transitions(mode_module):
                 jump_flat = [jump_pre, *jump_selection]
                 if isinstance(jump_post, And):
                     jump_flat.extend(jump_post.children)

@@ -41,29 +41,18 @@ class ExplicitPathProvider(PathProvider):
     @staticmethod
     def _outgoing(model: StlMC, source: int) -> List[TransitionChoice]:
         transitions = module_transitions(model.modules[source])
-        result = []
-        for jump_index, (_, _, target) in enumerate(transitions):
-            targets = (
-                [target]
-                if target is not None
-                else range(len(model.modules))
-            )
-            result.extend(
-                TransitionChoice(source, jump_index, candidate_target)
-                for candidate_target in targets
-            )
+        result = [
+            TransitionChoice(source, jump_index, target)
+            for jump_index in range(len(transitions))
+            for target in range(len(model.modules))
+        ]
 
         # An internal segment boundary consumes a slot in both encodings.
         result.append(TransitionChoice(source, len(transitions), source))
         return result
 
     def _enumerate(self, model: StlMC, bound: int):
-        initial_modes = (
-            [model.init_mode]
-            if model.init_mode is not None
-            else list(range(len(model.modules)))
-        )
-        paths = [(mode, tuple()) for mode in initial_modes]
+        paths = [(mode, tuple()) for mode in range(len(model.modules))]
         for _ in range(bound):
             next_paths = []
             for mode, transitions in paths:

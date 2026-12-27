@@ -105,11 +105,8 @@ def write_counterexample_text(
             ])
             transitions = module_transitions(module)
             if transitions:
-                for guard, reset, target in transitions:
-                    destination = ""
-                    if "transitions" in module and target is not None:
-                        destination = " (target mode index {})".format(target)
-                    lines.append("  {} => {}{}".format(model_text(guard), model_text(reset), destination))
+                for guard, reset in transitions:
+                    lines.append("  {} => {}".format(model_text(guard), model_text(reset)))
             else:
                 lines.append("  (none)")
 

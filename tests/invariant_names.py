@@ -12,7 +12,7 @@ def model_with_invariants(module_count=1, atom_count=1):
     modules = [dict(mode=And([Eq(mode, RealVal(str(index)))]),
                     inv=And([Leq(x, RealVal(str(5 + atom)))
                              for atom in range(atom_count)]),
-                    flow=Ode([x], [RealVal('2')]), jump={}, jp_d={})
+                    flow=Ode([x], [RealVal('2')]), jump={})
                for index in range(module_count)]
     return StlMC({'mode': mode}, {x: (True, -100, 100, True)}, {}, {},
                  modules, BoolVal('True'))

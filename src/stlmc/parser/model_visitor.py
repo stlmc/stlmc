@@ -47,8 +47,6 @@ class _ModelTransformer(Transformer):
         self.proposition_dict = {}
         self.raw_proposition_dict = {}
         self.goal_labels = {}
-        self.temp_jump = None
-        self.init_mode = None
         self.decl_ids = set()
 
     @staticmethod
@@ -177,17 +175,15 @@ class _ModelTransformer(Transformer):
     def compare_condition(self, children):
         left, operator, right = children
         left, right = self._resolve(left), self._resolve(right)
-        if isinstance(left, Int) and left.id == "to":
-            if not isinstance(right, RealVal):
-                raise NotSupportedError("initial mode must be numeric")
-            self.init_mode = int(right.value)
-            return BoolVal("True")
         operation = {"<=": Leq, ">=": Geq, "<": Lt, ">": Gt,
                      "=": Eq, "!=": Neq}
         return operation[self._text(operator)](left, right)
 
     def variable_jump(self, children):
-        return Bool(self._text(children[0])[:-1] + self.next_str)
+        variable = self._declared_next_variable(children[0])
+        if not isinstance(variable, Bool):
+            raise NotSupportedError(f"next-state variable {children[0]!s} requires a comparison")
+        return variable
 
     def true_value(self, children):
         return BoolVal("True")
@@ -202,18 +198,14 @@ class _ModelTransformer(Transformer):
         operator = self._text(children[0]).lower()
         return {"and": And, "or": Or}[operator](children[1:])
 
+    def _declared_next_variable(self, token):
+        name = self._text(token)[:-1]
+        variable = self._declared_variable(token.update(value=name))
+        return type(variable)(name + self.next_str)
+
     def assign_jump(self, children):
         next_token, operator, expression = children
-        name = self._text(next_token)[:-1]
-        if name == "to":
-            if not isinstance(expression, RealVal):
-                raise NotSupportedError("jump mode must be numeric")
-            self.temp_jump = int(expression.value)
-            return BoolVal("True")
-        variable = self._declared_variable(next_token.update(value=name))
-        next_variable = {"bool": Bool, "int": Int, "real": Real}[
-            variable.type
-        ](name + self.next_str)
+        next_variable = self._declared_next_variable(next_token)
         operation = {"<=": Leq, ">=": Geq, "<": Lt, ">": Gt,
                      "=": Eq, "!=": Neq}
         return operation[self._text(operator)](next_variable, expression)
@@ -306,22 +298,12 @@ class _ModelTransformer(Transformer):
         return kind, variables, expressions
 
     def jump_rule(self, children):
-        condition, jump = children[0], children[-1]
-        jump_id = self.temp_jump
-        self.temp_jump = None
-        return condition, jump, jump_id
+        return children[0], children[-1]
 
     def jump_decl(self, children):
-        jumps, jump_ids = {}, {}
-        for condition, jump, jump_id in children:
-            jumps[condition] = jump
-            if jump_id is None:
-                jump_ids.pop(condition, None)
-            else:
-                jump_ids[condition] = jump_id
-        fields = {"jump": jumps, "jp_d": jump_ids}
-        # Keep the maps for callers of the old module format. The ordered
-        # records preserve alternatives when the guard keys collapse.
+        jumps = dict(children)
+        fields = {"jump": jumps}
+        # Keep every reset when repeated guards collapse in the dictionary.
         if len(jumps) != len(children):
             fields["transitions"] = tuple(children)
         return fields
@@ -455,7 +437,7 @@ class _ModelTransformer(Transformer):
                      if isinstance(child, tuple) and child[0] == "goals")
         model = StlMC(
             self.variable_declare_dict, self.range_dict, self.constant_dict,
-            self.raw_proposition_dict, modules, init, self.init_mode,
+            self.raw_proposition_dict, modules, init,
         )
         return model, self.proposition_dict, goals, self.goal_labels
 

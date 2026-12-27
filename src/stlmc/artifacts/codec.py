@@ -373,13 +373,11 @@ def _validate_payload(data):
             if type(transitions) is not tuple:
                 _fail("artifact jump transitions must be an ordered tuple")
             for transition in transitions:
-                if type(transition) is not tuple or len(transition) != 3:
+                if type(transition) is not tuple or len(transition) != 2:
                     _fail("invalid artifact jump transition")
-                guard, reset, target = transition
+                guard, reset = transition
                 _constraint(guard)
                 _constraint(reset)
-                if target is not None and type(target) is not int:
-                    _fail("artifact jump target must be an integer or null")
     if not all(type(value) is dict for value in (mode_vars, propositions, ranges, definitions)):
         _fail("artifact model/proposition mappings must be dictionaries")
     _constraint(goal)
