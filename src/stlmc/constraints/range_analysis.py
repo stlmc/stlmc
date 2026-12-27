@@ -2,10 +2,13 @@
 
 from fractions import Fraction
 
-from .constraints import And, Eq, Function, Geq, Gt, IntVal, Leq, Lt, Ode, RealVal
+from .constraints import And, Eq, Function, Geq, Gt, IntVal, Leq, Lt, Neg, Ode, Real, RealVal
 from .polynomial import polynomial_terms
 from .range_conditions import make_range_conditions
 from .substitution import substitution
+
+
+_BOUND_DIRECTIONS = {Gt: 1, Geq: 1, Lt: -1, Leq: -1, Eq: 0}
 
 
 def analyze_range_conditions(variable, domain, dynamics, invariant, constants):
@@ -13,9 +16,10 @@ def analyze_range_conditions(variable, domain, dynamics, invariant, constants):
 
     The caller must enforce the whole domain at both endpoints separately.
     """
+    bounds = tuple(_invariant_bounds(variable, invariant, constants))
     conditions = tuple(
         condition for condition in make_range_conditions(variable, domain)
-        if not _invariant_implies(condition, invariant, constants)
+        if not any(_bound_implies(condition, bound) for bound in bounds)
     )
     if not conditions:
         return ()
@@ -24,17 +28,40 @@ def analyze_range_conditions(variable, domain, dynamics, invariant, constants):
     if polynomial is None:
         return conditions
     if isinstance(dynamics, Ode):
-        # A constant rate suffices. Native forall_t does not imply
-        # monotonicity, so preserve every remaining bound otherwise.
-        return () if polynomial.keys() <= {()} else conditions
+        return () if _rate_is_constant(polynomial, dynamics, constants) else conditions
     if isinstance(dynamics, Function) and _has_initial_identity(polynomial, variable):
-        if all(term.count("time") <= 1 for term in polynomial):
+        # Even a weaker scalar invariant already enforces the same
+        # derivative-sign split for x(t) as a range comparison.
+        if bounds or _function_is_monotone(polynomial):
             return ()
         # Either atomic comparison forces the same monotonicity split in
         # the polynomial translator (SCP §6.3.1). Since F(0) = x(0) and
         # both endpoints satisfy both bounds, one such check suffices.
         return conditions[:1]
     return conditions
+
+
+def _function_is_monotone(polynomial):
+    if all(term.count("time") <= 1 for term in polynomial):
+        return True
+
+    # A time-only derivative with coefficients of one sign keeps that
+    # sign for any nonnegative segment duration.
+    time_terms = {term: value for term, value in polynomial.items() if "time" in term}
+    return (
+        all(all(symbol == "time" for symbol in term) for term in time_terms)
+        and len({value > 0 for value in time_terms.values()}) <= 1
+    )
+
+
+def _rate_is_constant(polynomial, dynamics, constants):
+    dependencies = {symbol for term in polynomial for symbol in term}
+    # A dependency is constant over the segment only when its ODE
+    # polynomial is identically zero. Missing or ambiguous rates fail.
+    return all(
+        _state_polynomial(Real(symbol), dynamics, constants) == {}
+        for symbol in dependencies
+    )
 
 
 def _has_initial_identity(polynomial, variable):
@@ -58,36 +85,45 @@ def _state_polynomial(variable, dynamics, constants):
         return None
 
 
-def _invariant_implies(condition, invariant, constants):
+def _invariant_bounds(variable, invariant, constants):
     if isinstance(invariant, And):
-        return any(
-            _invariant_implies(condition, child, constants)
-            for child in invariant.children
-        )
-    directions = {Gt: 1, Geq: 1, Lt: -1, Leq: -1, Eq: 0}
-    if type(invariant) not in directions:
-        return False
+        for child in invariant.children:
+            yield from _invariant_bounds(variable, child, constants)
+        return
+    direction = _BOUND_DIRECTIONS.get(type(invariant))
+    if direction is None:
+        return
 
-    variable = condition.left
-    direction = directions[type(invariant)]
-    if invariant.left == variable:
+    # Keep the variable on the left. A compound Expr.__eq__ builds a
+    # symbolic equality instead of returning a Python boolean.
+    if variable == invariant.left:
         value = invariant.right
-    elif invariant.right == variable:
+    elif variable == invariant.right:
         value = invariant.left
         direction = -direction
     else:
-        return False
-    if direction not in (0, directions[type(condition)]):
-        return False
+        return
 
     value = substitution(value, constants)
-    if not isinstance(value, (RealVal, IntVal)):
+    sign = 1
+    while isinstance(value, Neg):
+        sign = -sign
+        value = value.child
+    if isinstance(value, (RealVal, IntVal)):
+        try:
+            bound = sign * Fraction(str(value.value))
+        except (ValueError, TypeError, ZeroDivisionError):
+            return
+        yield direction, bound, isinstance(invariant, (Gt, Lt))
+
+
+def _bound_implies(condition, invariant_bound):
+    direction, bound, strict = invariant_bound
+    wanted = _BOUND_DIRECTIONS[type(condition)]
+    if direction not in (0, wanted):
         return False
-    try:
-        limit = Fraction(str(condition.right.value))
-        bound = Fraction(str(value.value))
-    except (ValueError, TypeError):
-        return False
+
+    limit = Fraction(str(condition.right.value))
     if bound == limit:
-        return isinstance(invariant, (Gt, Lt)) or isinstance(condition, (Geq, Leq))
-    return (bound - limit) * directions[type(condition)] > 0
+        return strict or isinstance(condition, (Geq, Leq))
+    return (bound - limit) * wanted > 0
