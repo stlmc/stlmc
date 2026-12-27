@@ -2,6 +2,7 @@ import abc
 import subprocess
 import threading
 import time
+from contextvars import copy_context
 from dataclasses import dataclass
 from enum import Enum
 from abc import ABC
@@ -198,7 +199,8 @@ class ThreadWorker:
         self._thread = None
 
     def start(self, target):
-        self._thread = threading.Thread(target=target, daemon=True)
+        # Carry the verification context into solver-side encoding.
+        self._thread = threading.Thread(target=copy_context().run, args=(target,), daemon=True)
         self._thread.start()
 
     def finish(self):

@@ -25,7 +25,7 @@ from ..constraints.constraints import (
 from ..constraints.analysis import get_vars, size_of_tree
 from ..constraints.logical_normalization import reduce_not
 from ..constraints.normalization import reverse_inequality
-from ..constraints.translation import make_dynamics_consts, make_forall_consts
+from ..constraints.translation import make_dynamics_consts, make_forall_consts, polynomial_ode_solution_cache
 from ..exceptions import NotSupportedError
 from ..solver.abstract_solver import JobSolver, SolveResult, SolverJob, SolverStatus
 from ..solver.assignment import Assignment
@@ -363,6 +363,7 @@ def _solve(const, logic):
     return SolverStatus.UNKNOWN, {}, "CVC5 returned unknown"
 
 
+@polynomial_ode_solution_cache()
 def _parallel_cvc5_solve(const, logic, result_queue):
     try:
         result_queue.put(_solve(const, logic))

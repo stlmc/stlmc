@@ -1,13 +1,44 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from functools import singledispatch
 
 from .constraints import (
-    Add, And, Bool, Eq, Forall, Function, Geq, Gt, Mul, Neq, Ode, Or, Real,
-    RealVal, Sub, Neg,
+    Add, And, Bool, Constant, Div, Eq, Forall, Function, Geq, Gt, Mul, Neg,
+    Neq, Ode, Or, Pow, Real, RealVal, Sub, Variable,
 )
 from .analysis import get_vars
 from .differentiation import diff, differentiate_polynomial
 from .substitution import substitution
 from .normalization import substitution_zero2t
+
+
+_ODE_SOLUTION_CACHE = ContextVar("polynomial_ode_solution_cache", default=None)
+
+
+@contextmanager
+def polynomial_ode_solution_cache():
+    """Share exact ODE solutions for the duration of one verification."""
+    token = _ODE_SOLUTION_CACHE.set({})
+    try:
+        yield
+    finally:
+        _ODE_SOLUTION_CACHE.reset(token)
+
+
+def _ode_expression_key(expression):
+    # Arithmetic AST equality can construct an Eq formula. Cache keys
+    # must compare primitive data instead.
+    kind = type(expression)
+    if isinstance(expression, Variable):
+        return kind, expression.type, expression.id
+    if isinstance(expression, Constant):
+        return kind, expression.type, str(expression.value)
+    if isinstance(expression, Neg):
+        return kind, _ode_expression_key(expression.child)
+    if isinstance(expression, (Add, Sub, Mul, Div, Pow)):
+        return kind, _ode_expression_key(expression.left), _ode_expression_key(expression.right)
+    raise TypeError("unsupported ODE cache key expression")
 
 
 def polynomial_ode_solution(dynamics, elapsed, initial_variables=None):
@@ -17,14 +48,36 @@ def polynomial_ode_solution(dynamics, elapsed, initial_variables=None):
     (including exponential flows) are deliberately unsupported, never Euler
     approximated. This conservative class includes constant acceleration.
     """
+    # Raw user identifiers must never be interpreted as encoder suffixes.
+    # Indexed callers supply the actual integral initial-state vector.
+    state_variables = list(dynamics.vars if initial_variables is None else initial_variables)
+    cache = _ODE_SOLUTION_CACHE.get()
+    if cache is None:
+        return _solve_polynomial_ode(dynamics, elapsed, state_variables)
+
+    try:
+        key = (
+            type(dynamics),
+            _ode_expression_key(elapsed),
+            tuple(map(_ode_expression_key, dynamics.vars)),
+            tuple(map(_ode_expression_key, state_variables)),
+            tuple(map(_ode_expression_key, dynamics.exps)),
+        )
+    except TypeError:
+        return _solve_polynomial_ode(dynamics, elapsed, state_variables)
+    if key in cache:
+        return deepcopy(cache[key])
+
+    result = _solve_polynomial_ode(dynamics, elapsed, state_variables)
+    cache[key] = deepcopy(result)
+    return result
+
+
+def _solve_polynomial_ode(dynamics, elapsed, state_variables):
     import sympy
     from .sympy_expression import SympyExpression
     from ..exceptions import NotSupportedError
 
-    # Raw user identifiers must never be interpreted as encoder suffixes.
-    # Indexed callers supply the actual integral initial-state vector.
-    state_variables = (list(dynamics.vars) if initial_variables is None
-                       else list(initial_variables))
     states = set(state_variables)
     if (len(states) != len(dynamics.vars)
             or len(state_variables) != len(dynamics.vars)

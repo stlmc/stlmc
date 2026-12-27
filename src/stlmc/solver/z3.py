@@ -18,7 +18,7 @@ from ..constraints.constraints import (
 from ..constraints.analysis import get_vars, size_of_tree
 from ..constraints.logical_normalization import reduce_not
 from ..constraints.normalization import reverse_inequality
-from ..constraints.translation import make_forall_consts, make_dynamics_consts
+from ..constraints.translation import make_forall_consts, make_dynamics_consts, polynomial_ode_solution_cache
 from ..exceptions import NotSupportedError
 from ..solver.abstract_solver import (
     IncrementalFormulaSolver, JobSolver, SolveResult, SolverJob,
@@ -263,6 +263,7 @@ class Z3Assignment(Assignment):
             return RealVal(str(value).replace("?", ""))
         raise NotSupportedError("cannot translate Z3 model value {}".format(value))
 
+@polynomial_ode_solution_cache()
 def _parallel_z3_solve(const, logic, result_queue):
     """Solve in an isolated process because Z3's global context is not thread-safe."""
     try:
