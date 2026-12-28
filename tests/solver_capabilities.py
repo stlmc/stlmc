@@ -86,7 +86,7 @@ class SolverCapabilityTest(unittest.TestCase):
         from stlmc.constraints.constraints import (
             And, Bool, BoolVal, Eq, Implies, Neq, Not, Or,
         )
-        from stlmc.constraints.boolean_simplification import propagate_boolean_constants
+        from stlmc.constraints.boolean_propagation import propagate_boolean_constants
         from stlmc.solver.z3 import z3Obj
         rng = random.Random(20261018)
         variables = [Bool('simplify_'+str(i)) for i in range(4)]
@@ -122,7 +122,7 @@ class SolverCapabilityTest(unittest.TestCase):
     def test_boolean_propagation_does_not_leak_branch_assignments(self):
         import z3
         from stlmc.constraints.constraints import And, Bool, BoolVal, Eq, Implies, Not, Or
-        from stlmc.constraints.boolean_simplification import propagate_boolean_constants
+        from stlmc.constraints.boolean_propagation import propagate_boolean_constants
         from stlmc.solver.z3 import z3Obj
         p, q = Bool('branch_p'), Bool('branch_q')
         for formula in (
@@ -139,7 +139,7 @@ class SolverCapabilityTest(unittest.TestCase):
         from stlmc.constraints.constraints import (
             And, Bool, BoolVal, Eq, Forall, Integral, Ode, Or, Not,
         )
-        from stlmc.constraints.boolean_simplification import propagate_boolean_constants
+        from stlmc.constraints.boolean_propagation import propagate_boolean_constants
         from stlmc.parser.config_visitor import ConfigVisitor
         from stlmc.solver.dreal import dRealSolver
         p = Bool('flow_choice')

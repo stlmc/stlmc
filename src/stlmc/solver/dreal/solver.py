@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from decimal import Decimal
 
-from ...constraints.boolean_simplification import propagate_boolean_constants
+from ...constraints.boolean_propagation import propagate_boolean_constants
 from ...constraints.constraints import (
     Bool, Eq, Function, Gt, Int, Integral, Leq, Lt, Ode, Real, RealVal,
 )
