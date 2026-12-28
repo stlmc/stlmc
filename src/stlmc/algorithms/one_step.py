@@ -14,7 +14,6 @@ from ..constraints.constraints import (
     UnaryFormula,
 )
 from ..constraints.boolean_abstraction import make_boolean_abstract_consts
-from ..constraints.analysis import size_of_tree
 from ..constraints.substitution import substitution
 from ..execution.runner import Algorithm
 from ..objects.configuration import Configuration
@@ -22,6 +21,7 @@ from ..objects.goal import Goal, ReachGoal
 from ..objects.model import Model
 from ..solver.common import JobSolver, SolverStatus
 from ..utils.print import Printer
+from ..utils.statistics import BoundStatistics
 from ..utils.interrupt import raise_if_interrupted
 from ..application.result import AlgorithmResult, SearchStatus
 from ..application.options import RunOptions
@@ -75,7 +75,7 @@ class OneStepAlgorithm(Algorithm):
 
         bound_started = time.monotonic()
         bound_had_unknown = False
-        bound_size = 0
+        statistics = BoundStatistics(enabled=getattr(printer, "verbose", False))
         # A deadline check includes one final declared jump outside the budget.
         for depth in range(max_depth + 1):
             raise_if_interrupted()
@@ -116,13 +116,13 @@ class OneStepAlgorithm(Algorithm):
 
                 clause_in_consts = clause(And([model_const, stl_const, boolean_abstract_consts]))
                 contradiction_const = static_learner.get_contradiction_upto(depth, clause_in_consts)
+                components = [model_const, contradiction_const, stl_const]
+                if reduction_dict is None:
+                    components.append(boolean_abstract_consts)
+                total_consts = And(components)
+                statistics.record_check(total_consts)
                 if reduction_dict is not None:
-                    total_consts = And([model_const, contradiction_const, stl_const])
-                    total_size = size_of_tree(total_consts)
                     total_consts = substitution(total_consts, reduction_dict)
-                else:
-                    total_consts = And([model_const, contradiction_const, stl_const, boolean_abstract_consts])
-                    total_size = size_of_tree(total_consts)
 
                 found_assignment = None
                 query_type = "_deadline" if at_deadline else ""
@@ -143,7 +143,6 @@ class OneStepAlgorithm(Algorithm):
                     if solve_result.status is SolverStatus.UNKNOWN:
                         had_unknown = True
                         bound_had_unknown = True
-                bound_size = max(bound_size, total_size)
 
                 finished_bound = reported_bound
                 if found_assignment is not None:
@@ -152,7 +151,7 @@ class OneStepAlgorithm(Algorithm):
                     legacy_status = "True" if is_reach else "False"
                     printer.bound_finished(
                         reported_bound, solver_result, time.monotonic() - bound_started,
-                        constraint_size=bound_size,
+                        constraint_size=statistics.finish_bound(),
                     )
                     return AlgorithmResult(
                         SearchStatus.CANDIDATE_FOUND if is_candidate else SearchStatus.WITNESS_FOUND,
@@ -164,11 +163,10 @@ class OneStepAlgorithm(Algorithm):
                     solver_result = "unknown" if bound_had_unknown else "unsat"
                     printer.bound_finished(
                         reported_bound, solver_result, time.monotonic() - bound_started,
-                        constraint_size=bound_size,
+                        constraint_size=statistics.finish_bound(),
                     )
                     bound_started = time.monotonic()
                     bound_had_unknown = False
-                    bound_size = 0
                 if not path_candidates:
                     break
 

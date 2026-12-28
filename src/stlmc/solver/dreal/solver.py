@@ -6,7 +6,7 @@ import threading
 import time
 from decimal import Decimal
 
-from ...constraints.analysis import get_vars, size_of_tree
+from ...constraints.analysis import get_vars
 from ...constraints.boolean_simplification import propagate_boolean_constants
 from ...constraints.constraints import (
     Bool, Eq, Function, Geq, Gt, Int, Integral, Leq, Lt, Ode, Real, RealVal,
@@ -14,6 +14,7 @@ from ...constraints.constraints import (
 from ...constraints.encoding_helpers import clause
 from ...constraints.substitution import substitution
 from ...utils.smt2_output import is_enabled, write_smt2
+from ...utils.statistics import query_size
 from ..common.job import SolverJob
 from ..common.result import SolveResult, SolverStatus
 from ..common.solver import JobSolver
@@ -312,7 +313,7 @@ class dRealSolver(JobSolver):
         runtime = validate_dreal_runtime(dreal_config.get_value("executable-path"))
         dreal_config.set_value("executable-path", runtime["executable"])
         job = SolverJob(on_complete)
-        formula_size = size_of_tree(const)
+        formula_size = query_size(const, enabled=self.collect_query_size)
         command, cleanup_path = self._prepare_solver_command(const, query_name)
         parallel_s_time = time.monotonic()
         proc = subprocess.Popen(

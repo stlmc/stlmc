@@ -3,9 +3,9 @@ import time
 
 from yices import Config, Context, Model, Status, Terms
 
-from ...constraints.analysis import size_of_tree
 from ...exceptions import NotSupportedError, SolverUnavailableError
 from ...utils.smt2_output import is_enabled, write_smt2
+from ...utils.statistics import query_size
 from ..common.job import SolverJob, ThreadWorker
 from ..common.result import SolveResult, SolverStatus
 from ..common.solver import JobSolver
@@ -77,6 +77,7 @@ class YicesSolver(JobSolver):
     def submit(self, const, on_complete=None, query_name=""):
         validate_yices_configuration(self.config)
         job = SolverJob(on_complete)
+        formula_size = query_size(const, enabled=self.collect_query_size)
         converter = YicesConverter()
         logic = self.config.get_section("yices").get_value("logic")
         self._set_logic(logic)
@@ -126,7 +127,7 @@ class YicesSolver(JobSolver):
                 # its capacity token, including when cancellation won the race.
                 job.complete(SolveResult(
                     result, assignment, elapsed, error_message,
-                    size_of_tree(const),
+                    formula_size,
                 ))
 
         job.set_worker(worker, kind="thread")

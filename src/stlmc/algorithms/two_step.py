@@ -4,7 +4,6 @@ from typing import Dict, List, Optional, Set, Tuple
 from ..constraints.constraints import (
     And, Bool, BoolVal, Eq, Formula, Not,
 )
-from ..constraints.analysis import size_of_tree
 from ..constraints.encoding_helpers import clause
 from ..execution.runner import Algorithm, NormalRunner, ParallelAlgRunner
 from ..objects.configuration import Configuration
@@ -12,6 +11,7 @@ from ..objects.goal import Goal, ReachGoal
 from ..objects.model import Model, StlMC
 from ..solver.common import JobSolver, SolverStatus
 from ..utils.print import Printer
+from ..utils.statistics import BoundStatistics
 from ..utils.interrupt import raise_if_interrupted
 from ..application.result import AlgorithmResult, SearchStatus
 from ..application.options import RunOptions
@@ -167,7 +167,7 @@ class TwoStepAlgorithm(Algorithm):
         max_depth = max_bound + int(is_reach)
         bound_started = time.monotonic()
         bound_scenarios = 0
-        bound_size = 0
+        statistics = BoundStatistics(enabled=getattr(printer, "verbose", False))
         for b in range(max_depth + 1):
             raise_if_interrupted()
 
@@ -219,10 +219,8 @@ class TwoStepAlgorithm(Algorithm):
                 partition_const = BoolVal("True")
             duration_const = segment_duration_bounds(b, options.time_horizon)
             time_order_const = And([time_order_const, duration_const])
-            shared_size = (
-                acc_size(model_consts) + acc_size(stl_consts) + acc_size(stl_time_consts)
-                + size_of_tree(stl_f_k) + size_of_tree(time_f_k)
-                + size_of_tree(time_order_const) + size_of_tree(partition_const)
+            statistics.extend_two_step(
+                model_f_k, stl_f_k, time_f_k, time_order_const, partition_const
             )
 
             path_candidates = self.path_provider.candidates(model, b)
@@ -242,7 +240,7 @@ class TwoStepAlgorithm(Algorithm):
                         final_f_k,
                         reach_time_ordering(2 * b + 2, tau_max, terminal_jump=terminal_jump),
                     ])
-                bound_size = max(bound_size, shared_size + size_of_tree(final_check))
+                statistics.record_check(final_check)
                 last_check = check_index == len(checks) - 1
                 for path_offset, path_candidate in enumerate(path_candidates):
                     is_last_path = path_offset == len(path_candidates) - 1
@@ -278,7 +276,7 @@ class TwoStepAlgorithm(Algorithm):
                         legacy_status = "True" if is_reach else "False"
                         printer.bound_finished(
                             reported_bound, sat_kind, time.monotonic() - bound_started,
-                            scenarios=bound_scenarios, constraint_size=bound_size,
+                            scenarios=bound_scenarios, constraint_size=statistics.finish_bound(),
                             found_scenario=self.runner.winning_scenario,
                             witness_label="candidate" if is_candidate else witness_label,
                         )
@@ -295,12 +293,11 @@ class TwoStepAlgorithm(Algorithm):
                     reported_bound, "unknown" if self.runner.had_unknown else "unsat",
                     time.monotonic() - bound_started,
                     scenarios=bound_scenarios,
-                    constraint_size=bound_size,
+                    constraint_size=statistics.finish_bound(),
                 )
                 self.runner.reset_progress()
                 bound_started = time.monotonic()
                 bound_scenarios = 0
-                bound_size = 0
                 if not path_candidates:
                     break
             if not path_candidates:
@@ -656,7 +653,3 @@ class TwoStepAlgorithm(Algorithm):
 
         self.last_scenario_count = submitted
         return False, None, self.runner.time
-
-
-def acc_size(acc: List[Formula]):
-    return size_of_tree(And(acc))

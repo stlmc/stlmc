@@ -59,6 +59,21 @@ Execution progress and worker lifecycle are separate from result evaluation.
 while `execution.cleanup` owns graceful termination, the shared cleanup
 deadline, forced termination, and worker reaping.
 
+## Formula size statistics
+
+By default, verification skips tree traversals for size reporting. With
+`-verbose`, `const-size` reports the largest encoding size for each bound,
+including both the regular and deadline checks for reachability. One-step
+counts the formula before substitution. Two-step counts the accumulated
+model, STL and timing conjunctions, plus the current STL, timing, ordering,
+partition and final constraints. It reuses counts from previous depths.
+
+Python callers can set `solver.collect_query_size = True` before `solve()`
+or `submit()` to count the nodes in the individual formula submitted to the
+solver. This populates `SolveResult.size`, which defaults to zero even when
+`-verbose` is enabled. Both metrics count repeated occurrences of a shared
+subexpression.
+
 ## Compatibility
 
 The old driver classes and import facades remain adapters only. The executable

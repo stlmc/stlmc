@@ -11,6 +11,9 @@ class JobSolver(ABC):
 
     def __init__(self, config=None):
         self.config = config if config is not None else Configuration()
+        # Opt in before submission to populate SolveResult.size independently
+        # of the CLI's per-bound verbose output.
+        self.collect_query_size = False
 
     def solve(self, all_consts=None, timeout=None, query_name=""):
         if all_consts is None:

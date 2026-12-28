@@ -6,9 +6,9 @@ from queue import Empty
 
 import z3
 
-from ...constraints.analysis import size_of_tree
 from ...constraints.translation import polynomial_ode_solution_cache
 from ...utils.smt2_output import is_enabled, write_smt2
+from ...utils.statistics import query_size
 from ..common.job import SolverJob
 from ..common.result import SolveResult, SolverStatus
 from ..common.solver import JobSolver
@@ -29,6 +29,7 @@ class Z3Solver(JobSolver):
 
     def submit(self, const, on_complete=None, query_name=""):
         job = SolverJob(on_complete)
+        formula_size = query_size(const, enabled=self.collect_query_size)
         self._set_logic(self.config.get_section("z3").get_value("logic"))
         if is_enabled(self.config):
             dump_solver = z3.SolverFor(self._logic)
@@ -60,7 +61,7 @@ class Z3Solver(JobSolver):
             elapsed = time.monotonic() - start_time
             job.complete(SolveResult(
                 result, Z3Evaluator(assignments=assignments),
-                elapsed, error_message, size_of_tree(const),
+                elapsed, error_message, formula_size,
             ))
             result_queue.close()
 

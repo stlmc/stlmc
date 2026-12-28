@@ -27,6 +27,7 @@ class SolveResult:
 
     ``status`` is canonical. The constructor accepts historical truth-valued
     strings and ``result`` exposes them for integrations using the old API.
+    ``size`` is zero unless the job solver has ``collect_query_size`` enabled.
     """
 
     status: SolverStatus

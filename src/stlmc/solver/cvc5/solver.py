@@ -6,9 +6,9 @@ from queue import Empty
 
 import cvc5
 
-from ...constraints.analysis import size_of_tree
 from ...constraints.translation import polynomial_ode_solution_cache
 from ...utils.smt2_output import is_enabled, write_smt2
+from ...utils.statistics import query_size
 from ..common.job import SolverJob
 from ..common.result import SolveResult, SolverStatus
 from ..common.solver import JobSolver
@@ -53,6 +53,7 @@ def _parallel_cvc5_solve(const, logic, result_queue):
 class CVC5Solver(JobSolver):
     def submit(self, const, on_complete=None, query_name=""):
         job = SolverJob(on_complete)
+        formula_size = query_size(const, enabled=self.collect_query_size)
         logic = self.config.get_section("cvc5").get_value("logic").upper()
         logic = logic[3:] if logic.startswith("QF_") else logic
         if is_enabled(self.config):
@@ -93,7 +94,7 @@ class CVC5Solver(JobSolver):
                 error = "CVC5 worker exited with {}".format(process.exitcode)
             job.complete(SolveResult(
                 result, CVC5Evaluator(assignments),
-                time.monotonic() - start_time, error, size_of_tree(const),
+                time.monotonic() - start_time, error, formula_size,
             ))
             result_queue.close()
 
