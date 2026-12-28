@@ -457,176 +457,179 @@ class TwoStepAlgorithm(Algorithm):
             printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
             return runner_result, runner_model
 
-        while True:
-            raise_if_interrupted()
-            scenario_s = time.monotonic()
-            result = self.scenario_solver.check()
-            raise_if_interrupted()
-            scenario_e = time.monotonic()
-            total_time += scenario_e - scenario_s
-            # sat, find counterexample
-            if result == SolverStatus.SAT:
-                model_assignment, boolean_values, numeric_variables = self.scenario_solver.scenario_model()
-                # pop final and time ordering constraints
-                if is_generalized:
-                    self.minimize_solver.push()
+        # Partition atoms belong only to this generalized check. Keep them
+        # out of the persistent clauses used for learning across bounds.
+        arithmetic_clauses = self.clause_set
+        if is_generalized:
+            arithmetic_clauses = arithmetic_clauses.union(clause(partition_const))
 
-                    auxiliary_assignments = []
-                    neg_dict: Dict[str, Eq] = dict()
-                    bool_assignment_dict: Dict[str, Eq] = dict()
-                    for variable, valuation in boolean_values.items():
-                        if is_temporal_auxiliary(variable):
-                            literal = Eq(variable, valuation)
-                            auxiliary_assignments.append(literal)
-                            self.minimize_solver.add(literal)
-                            continue
-                        track_id = "p@{}".format(variable.id)
-                        bool_assignment_dict[track_id] = assert_and_track_assignment(
-                            self.minimize_solver, variable, valuation, track_id
-                        )
-                        if valuation == true:
-                            neg_dict[track_id] = Eq(variable, false)
-                        else:
-                            neg_dict[track_id] = Eq(variable, true)
+        with (
+            self.scenario_solver.conversion_scope(arithmetic_clauses),
+            self.minimize_solver.conversion_scope(arithmetic_clauses if is_generalized else ()),
+        ):
+            while True:
+                raise_if_interrupted()
+                scenario_s = time.monotonic()
+                result = self.scenario_solver.check()
+                raise_if_interrupted()
+                scenario_e = time.monotonic()
+                total_time += scenario_e - scenario_s
+                # sat, find counterexample
+                if result == SolverStatus.SAT:
+                    model_assignment, boolean_values, numeric_variables = self.scenario_solver.scenario_model()
+                    # pop final and time ordering constraints
+                    if is_generalized:
+                        self.minimize_solver.push()
 
-                    real_dict = dict()
-                    # Psi_PAR depends on shifted symbolic endpoints. Include
-                    # those evaluated arithmetic atoms in the candidate core,
-                    # without polluting the persistent model clause set used
-                    # for contradiction learning across bounds.
-                    minimization_clauses = self.clause_set.union(
-                        clause(partition_const)
-                    )
-                    for literal in evaluated_arithmetic_literals(
-                            minimization_clauses, numeric_variables, model_assignment):
-                        track_id = "p@real_{}".format(id(literal.left))
-                        real_dict[track_id] = literal
-                        self.minimize_solver.track(literal, track_id)
+                        auxiliary_assignments = []
+                        neg_dict: Dict[str, Eq] = dict()
+                        bool_assignment_dict: Dict[str, Eq] = dict()
+                        for variable, valuation in boolean_values.items():
+                            if is_temporal_auxiliary(variable):
+                                literal = Eq(variable, valuation)
+                                auxiliary_assignments.append(literal)
+                                self.minimize_solver.add(literal)
+                                continue
+                            track_id = "p@{}".format(variable.id)
+                            bool_assignment_dict[track_id] = assert_and_track_assignment(
+                                self.minimize_solver, variable, valuation, track_id
+                            )
+                            if valuation == true:
+                                neg_dict[track_id] = Eq(variable, false)
+                            else:
+                                neg_dict[track_id] = Eq(variable, true)
 
-                    minimize_s = time.monotonic()
-                    minimize_result = self.minimize_solver.check()
-                    raise_if_interrupted()
-                    minimize_e = time.monotonic()
-                    total_time += minimize_e - minimize_s
+                        real_dict = dict()
+                        for literal in evaluated_arithmetic_literals(
+                                arithmetic_clauses, numeric_variables, model_assignment):
+                            track_id = "p@real_{}".format(id(literal.left))
+                            real_dict[track_id] = literal
+                            self.minimize_solver.track(literal, track_id)
 
-                    if minimize_result != SolverStatus.UNSAT:
+                        minimize_s = time.monotonic()
+                        minimize_result = self.minimize_solver.check()
+                        raise_if_interrupted()
+                        minimize_e = time.monotonic()
+                        total_time += minimize_e - minimize_s
+
+                        if minimize_result != SolverStatus.UNSAT:
+                            self.minimize_solver.pop()
+                            raise NotSupportedError(
+                                "cannot construct an unsatisfiable scenario core"
+                            )
+
+                        unsat_cores = self.minimize_solver.unsat_core()
+
+                        # remove tracking infos
+                        picked_unsat_cores = set(unsat_cores)
                         self.minimize_solver.pop()
-                        raise NotSupportedError(
-                            "cannot construct an unsatisfiable scenario core"
+                        p_reals = picked_unsat_cores.difference(set(neg_dict.keys()))
+                        core_bool_tracks = picked_unsat_cores.difference(p_reals)
+
+                        # Preserve both polarities selected by the minimized core.
+                        # Keeping only positive Boolean choices can make path_const
+                        # broader than the scenario that was checked by dReal.
+                        path_bool_consts = {
+                            bool_assignment_dict[track_id] for track_id in core_bool_tracks
+                        }
+                        p_bools = pick_time_and_props(core_bool_tracks, sub_formulas)
+                        path_real_consts = list(map(lambda p: real_dict[p],
+                                                    filter(lambda p: p in real_dict, [p_real for p_real in p_reals])))
+
+                        path_const_children = list()
+                        # The core is conditional on these values. Keep A with pi
+                        # both in refinement and in Not(path_const) blocking:
+                        # UNSAT under A does not rule out other auxiliary values.
+                        path_const_children.extend(auxiliary_assignments)
+                        path_const_children.extend(path_bool_consts)
+                        path_const_children.extend(path_real_consts)
+
+                        path_const = And(path_const_children)
+
+                        _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
+                        extra_time_path_const = time_path2const(extra_time_path)
+
+                        common_part, scenario_part = refinement_candidate(
+                            active_abstraction, path_const, extra_time_path_const,
                         )
+                        pending_candidates.append((common_part, scenario_part))
+                        if timing_context is not None:
+                            time_horizon, time_base = timing_context
+                            # Optimize over the algebraic core and the constant-rate
+                            # endpoint equations. dReal checks the full candidate.
+                            pins = self.scenario_solver.propose_reach_times(
+                                bound, time_horizon, And([
+                                    time_base, path_const, extra_time_path_const,
+                                    stl_final, explicit_path, range_const,
+                                ])
+                            )
+                            if pins is not None:
+                                pending_probes.append((common_part, And([scenario_part, pins])))
+                        pending_scenarios.append(counter)
+                        self.runner.record_scenario_generated()
+                        printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
+                        runner_result, runner_model = (False, None)
+                        if len(pending_candidates) >= solver_batch_size:
+                            runner_result, runner_model = submit_pending_batch()
+                        if runner_result:
+                            self.last_scenario_count = submitted
+                            return True, runner_model, self.runner.time
 
-                    unsat_cores = self.minimize_solver.unsat_core()
+                        generalized_symbolic_path = Not(path_const)
+                        self.scenario_solver.add(generalized_symbolic_path)
+                        counter += 1
 
-                    # remove tracking infos
-                    picked_unsat_cores = set(unsat_cores)
-                    self.minimize_solver.pop()
-                    p_reals = picked_unsat_cores.difference(set(neg_dict.keys()))
-                    core_bool_tracks = picked_unsat_cores.difference(p_reals)
-
-                    # Preserve both polarities selected by the minimized core.
-                    # Keeping only positive Boolean choices can make path_const
-                    # broader than the scenario that was checked by dReal.
-                    path_bool_consts = {
-                        bool_assignment_dict[track_id] for track_id in core_bool_tracks
-                    }
-                    p_bools = pick_time_and_props(core_bool_tracks, sub_formulas)
-                    path_real_consts = list(map(lambda p: real_dict[p],
-                                                filter(lambda p: p in real_dict, [p_real for p_real in p_reals])))
-
-                    path_const_children = list()
-                    # The core is conditional on these values. Keep A with pi
-                    # both in refinement and in Not(path_const) blocking:
-                    # UNSAT under A does not rule out other auxiliary values.
-                    path_const_children.extend(auxiliary_assignments)
-                    path_const_children.extend(path_bool_consts)
-                    path_const_children.extend(path_real_consts)
-
-                    path_const = And(path_const_children)
-
-                    _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
-                    extra_time_path_const = time_path2const(extra_time_path)
-
-                    common_part, scenario_part = refinement_candidate(
-                        active_abstraction, path_const, extra_time_path_const,
-                    )
-                    pending_candidates.append((common_part, scenario_part))
-                    if timing_context is not None:
-                        time_horizon, time_base = timing_context
-                        # Optimize over the algebraic core and the constant-rate
-                        # endpoint equations. dReal checks the full candidate.
-                        pins = self.scenario_solver.propose_reach_times(
-                            bound, time_horizon, And([
-                                time_base, path_const, extra_time_path_const,
-                                stl_final, explicit_path, range_const,
-                            ])
+                    else:
+                        # Keep the complete discrete assignment. Real-valued model
+                        # points are deliberately excluded: blocking a single real
+                        # point would not make progress over a continuous domain.
+                        # Preserve the truth values of arithmetic clauses instead,
+                        # so the refinement describes the same symbolic region.
+                        # An inactive mode can satisfy a range predicate at the
+                        # start state. Its Forall would also require that mode to
+                        # be active, contradicting the selected concrete path.
+                        concrete_abstraction = definitions_for_selected_modes(
+                            active_abstraction, model_assignment
                         )
-                        if pins is not None:
-                            pending_probes.append((common_part, And([scenario_part, pins])))
-                    pending_scenarios.append(counter)
-                    self.runner.record_scenario_generated()
-                    printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
-                    runner_result, runner_model = (False, None)
-                    if len(pending_candidates) >= solver_batch_size:
-                        runner_result, runner_model = submit_pending_batch()
-                    if runner_result:
-                        self.last_scenario_count = submitted
-                        return True, runner_model, self.runner.time
+                        concrete_literals = [
+                            Eq(variable, valuation)
+                            for variable, valuation in boolean_values.items()
+                            if variable not in active_abstraction or variable in concrete_abstraction
+                        ]
+                        bool_ids = {"p@{}".format(variable.id) for variable in boolean_values}
+                        concrete_literals.extend(evaluated_arithmetic_literals(
+                            arithmetic_clauses, numeric_variables, model_assignment
+                        ))
 
-                    generalized_symbolic_path = Not(path_const)
-                    self.scenario_solver.add(generalized_symbolic_path)
-                    counter += 1
+                        if len(concrete_literals) == 0:
+                            raise NotSupportedError("cannot construct a concrete scenario without Boolean choices")
 
-                else:
-                    # Keep the complete discrete assignment. Real-valued model
-                    # points are deliberately excluded: blocking a single real
-                    # point would not make progress over a continuous domain.
-                    # Preserve the truth values of arithmetic clauses instead,
-                    # so the refinement describes the same symbolic region.
-                    # An inactive mode can satisfy a range predicate at the
-                    # start state. Its Forall would also require that mode to
-                    # be active, contradicting the selected concrete path.
-                    concrete_abstraction = definitions_for_selected_modes(
-                        active_abstraction, model_assignment
-                    )
-                    concrete_literals = [
-                        Eq(variable, valuation)
-                        for variable, valuation in boolean_values.items()
-                        if variable not in active_abstraction or variable in concrete_abstraction
-                    ]
-                    bool_ids = {"p@{}".format(variable.id) for variable in boolean_values}
-                    concrete_literals.extend(evaluated_arithmetic_literals(
-                        self.clause_set, numeric_variables, model_assignment
-                    ))
+                        concrete_path = And(concrete_literals)
+                        p_bools = pick_time_and_props(bool_ids, sub_formulas)
+                        _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
+                        extra_time_path_const = time_path2const(extra_time_path)
+                        pending_candidates.append(refinement_candidate(
+                            concrete_abstraction, concrete_path, extra_time_path_const,
+                        ))
+                        pending_scenarios.append(counter)
+                        self.runner.record_scenario_generated()
+                        printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
+                        runner_result, runner_model = (False, None)
+                        if len(pending_candidates) >= solver_batch_size:
+                            runner_result, runner_model = submit_pending_batch()
+                        if runner_result:
+                            self.last_scenario_count = submitted
+                            return True, runner_model, self.runner.time
 
-                    if len(concrete_literals) == 0:
-                        raise NotSupportedError("cannot construct a concrete scenario without Boolean choices")
-
-                    concrete_path = And(concrete_literals)
-                    p_bools = pick_time_and_props(bool_ids, sub_formulas)
-                    _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
-                    extra_time_path_const = time_path2const(extra_time_path)
-                    pending_candidates.append(refinement_candidate(
-                        concrete_abstraction, concrete_path, extra_time_path_const,
-                    ))
-                    pending_scenarios.append(counter)
-                    self.runner.record_scenario_generated()
-                    printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())
-                    runner_result, runner_model = (False, None)
-                    if len(pending_candidates) >= solver_batch_size:
-                        runner_result, runner_model = submit_pending_batch()
-                    if runner_result:
-                        self.last_scenario_count = submitted
-                        return True, runner_model, self.runner.time
-
-                    # Exclude exactly this Boolean/discrete cube.
-                    self.scenario_solver.add(Not(concrete_path))
-                    counter += 1
-            if result == SolverStatus.UNKNOWN:
-                # Rechecking an unchanged incremental query cannot make
-                # progress and otherwise spins forever.
-                self.runner.had_unknown = True
-            if scenario_enumeration_finished(result):
-                break
+                        # Exclude exactly this Boolean/discrete cube.
+                        self.scenario_solver.add(Not(concrete_path))
+                        counter += 1
+                if result == SolverStatus.UNKNOWN:
+                    # Rechecking an unchanged incremental query cannot make
+                    # progress and otherwise spins forever.
+                    self.runner.had_unknown = True
+                if scenario_enumeration_finished(result):
+                    break
 
         runner_result, runner_model = submit_pending_batch()
         if runner_result:

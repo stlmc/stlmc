@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from functools import singledispatch
 
 import z3
@@ -16,8 +17,44 @@ from ..common.converter import Converter
 
 
 class Z3Converter(Converter):
+    def __init__(self):
+        self._atoms = None
+
+    @contextmanager
+    def conversion_scope(self, clauses):
+        """Reuse only stable arithmetic predicates and their Boolean assignments."""
+        previous = self._atoms
+        # Keep each source alive for the lifetime of its identity key. STLmc
+        # expressions can overload equality and are mutable between searches.
+        self._atoms = {
+            id(atom): (atom, {}) for atom in clauses
+            if isinstance(atom, (Eq, Neq, Geq, Gt, Leq, Lt))
+        }
+        try:
+            yield
+        finally:
+            self._atoms = previous
+
     def convert(self, formula):
-        return z3Obj(formula)
+        if self._atoms is None:
+            return z3Obj(formula)
+
+        # The minimizer wraps the same atom in a fresh Eq on every candidate.
+        # Keep the two polarities separate, and never cache a model evaluation.
+        atom, polarity = formula, None
+        if (isinstance(formula, Eq) and isinstance(formula.right, BoolVal)
+                and formula.right.value in ("True", "False")):
+            atom, polarity = formula.left, formula.right.value
+        entry = self._atoms.get(id(atom))
+        if entry is None:
+            return z3Obj(formula)
+
+        source, terms = entry
+        if None not in terms:
+            terms[None] = z3Obj(source)
+        if polarity not in terms:
+            terms[polarity] = terms[None] == z3Obj(formula.right)
+        return terms[polarity]
 
 
 @singledispatch

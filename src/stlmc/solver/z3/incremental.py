@@ -30,6 +30,9 @@ class Z3IncrementalSolver(IncrementalSolver):
         self._status = None
         self._variables = set()
 
+    def conversion_scope(self, clauses):
+        return self._converter.conversion_scope(clauses)
+
     def add(self, formula):
         raise_if_interrupted()
         self._assertions.append(formula)

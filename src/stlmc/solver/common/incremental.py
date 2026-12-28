@@ -1,5 +1,6 @@
 import abc
 from abc import ABC
+from contextlib import nullcontext
 
 from ...constraints.analysis import get_vars
 from ...constraints.constraints import Bool, BoolVal, Int, Real
@@ -15,6 +16,10 @@ class IncrementalSolver(ABC):
     guards. fork() copies active assertions and tracks into a new flat scope.
     Native model handles are intended for use before the next solver mutation.
     """
+
+    def conversion_scope(self, clauses):
+        """Allow reuse of translations while these clause trees stay unchanged."""
+        return nullcontext()
 
     @abc.abstractmethod
     def add(self, formula):
