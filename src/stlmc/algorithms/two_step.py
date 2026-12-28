@@ -6,6 +6,7 @@ from ..constraints.constraints import (
     And, Bool, BoolVal, Eq, Formula, Not,
 )
 from ..constraints.encoding_helpers import clause
+from ..exceptions import NotSupportedError
 from ..execution.runner import Algorithm, NormalRunner, ParallelAlgRunner
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal, ReachGoal
