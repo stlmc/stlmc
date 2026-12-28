@@ -130,7 +130,7 @@ class SegmentDurationTest(unittest.TestCase):
         self.assertEqual(bound, 0)
         self.assertIn('(declare-fun time_0 () Real [0, 1])', declarations)
         text = drealObj(formula)
-        self.assertIn('(<= (- tau_1 tau_0) 1.0)', text)
+        self.assertIn('(<= (- tau_1 tau_0) 1)', text)
         self.assertIn('(>= (- tau_1 tau_0) 0)', text)
 
 

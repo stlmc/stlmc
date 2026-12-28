@@ -211,6 +211,29 @@ goal: {goal};
         self.assertIn("query=delta-sat", completed.stdout)
         self.assertIn("guarantee   : SMT query is delta-satisfiable (delta = 0.001)", completed.stdout)
 
+    def test_dreal_initial_reach_compares_equal_numeric_literals(self):
+        model = """[0, 30] x;
+{{ mode: true;
+   inv: x = INVARIANT_VALUE;
+   flow: d/dt[x] = 0;
+   jump:
+}}
+init: x = 20;
+goal: {goal};
+"""
+        for invariant, status in (
+            ("20", "reachability candidate at bound 0"),
+            ("20.0", "reachability candidate at bound 0"),
+            ("20.5", "unreachable up to bound 0"),
+        ):
+            with self.subTest(invariant=invariant):
+                completed, _ = self.run_model(
+                    "reach x > 19", threshold="0", two_step=False, bound=0, time_bound=20,
+                    model_template=model.replace("INVARIANT_VALUE", invariant),
+                )
+                self.assertEqual(completed.returncode, 0, completed.stdout)
+                self.assertIn(f"status      : {status}", completed.stdout)
+
     def test_unknown_goal_label_reports_available_labels(self):
         completed, _ = self.run_model(
             "[known]: (x >= 0)",

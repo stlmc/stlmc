@@ -1,4 +1,5 @@
-from functools import singledispatch
+from decimal import Decimal, InvalidOperation
+from functools import lru_cache, singledispatch
 
 from ...constraints.analysis import get_max_bound, get_vars
 from ...constraints.constraints import (
@@ -23,14 +24,32 @@ def drealObj(const: Constraint):
     raise NotSupportedError('Something wrong :: ' + str(const) + ":" + str(type(const)))
 
 
+@lru_cache(maxsize=1024)
+def _numeral(text: str) -> str:
+    # dReal 3.16.12 can report UNSAT for (= x 20) AND (= x 20.0).
+    # Decimal construction and formatting preserve every supplied digit,
+    # whereas normalize() can round to the current decimal context.
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        return text
+    if not number.is_finite():
+        return text
+    if number.is_zero():
+        return "0"
+
+    # Avoid expanding a short exponent into an enormous fixed-point string.
+    if abs(number.adjusted()) > 1000:
+        mantissa, exponent = format(number, "e").split("e")
+        return mantissa.rstrip("0").rstrip(".") + "e" + exponent
+    result = format(number, "f")
+    return result.rstrip("0").rstrip(".") if "." in result else result
+
+
 @drealObj.register(RealVal)
-def _(const: RealVal):
-    return str(const.value)
-
-
 @drealObj.register(IntVal)
-def _(const: IntVal):
-    return str(const.value)
+def _(const):
+    return _numeral(str(const.value))
 
 
 @drealObj.register(BoolVal)
