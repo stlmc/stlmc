@@ -1,6 +1,7 @@
 import abc
 import time
 from abc import ABC
+from contextlib import nullcontext
 
 from ...objects.configuration import Configuration
 from .result import SolveResult
@@ -14,6 +15,10 @@ class JobSolver(ABC):
         # Opt in before submission to populate SolveResult.size independently
         # of the CLI's per-bound verbose output.
         self.collect_query_size = False
+
+    def shared_formula_scope(self, formula):
+        """Allow reuse of a fixed conjunct while enumerating a batch sequence."""
+        return nullcontext()
 
     def solve(self, all_consts=None, timeout=None, query_name=""):
         if all_consts is None:

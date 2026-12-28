@@ -1,4 +1,5 @@
 import time
+from contextlib import nullcontext
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..constraints.constraints import (
@@ -402,6 +403,9 @@ class TwoStepAlgorithm(Algorithm):
         # ranges, even when minimization drops the corresponding literals.
         range_const = And([model.make_range_consts(k)[0] for k in range(bound + 1)])
 
+        # Psi_PAR and full matching are fixed across candidate batches.
+        shared_const = And([partition_const, full_matching])
+
         def refinement_candidate(abstraction, path, extra_time):
             links = scenario_definition_links(
                 abstraction, path, stl_final, full_matching, extra_time, explicit_path,
@@ -433,9 +437,6 @@ class TwoStepAlgorithm(Algorithm):
             # Multinary formulas retain the supplied list, so detach it before
             # clearing the pending batch.
             batch_candidates = list(pending_candidates)
-            # Keep Psi_PAR and complete matching once around the candidate
-            # disjunction, independent of which literals survive each core.
-            shared_const = And([partition_const, full_matching])
             batch_formula = partitioned_candidate_batch_formula(
                 batch_candidates, shared_const
             )
@@ -463,6 +464,7 @@ class TwoStepAlgorithm(Algorithm):
 
         plan = ArithmeticClausePlan(arithmetic_clauses)
         with (
+            smt_solver.shared_formula_scope(shared_const) if smt_solver is not None else nullcontext(),
             self.scenario_solver.conversion_scope(plan.clauses),
             self.minimize_solver.conversion_scope(plan.clauses if is_generalized else ()),
         ):
@@ -627,7 +629,7 @@ class TwoStepAlgorithm(Algorithm):
                 if scenario_enumeration_finished(result):
                     break
 
-        runner_result, runner_model = submit_pending_batch()
+            runner_result, runner_model = submit_pending_batch()
         if runner_result:
             self.last_scenario_count = submitted
             return True, runner_model, self.runner.time

@@ -4,14 +4,13 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from decimal import Decimal
 
-from ...constraints.analysis import get_vars
 from ...constraints.boolean_simplification import propagate_boolean_constants
 from ...constraints.constraints import (
-    Bool, Eq, Function, Geq, Gt, Int, Integral, Leq, Lt, Ode, Real, RealVal,
+    Bool, Eq, Function, Gt, Int, Integral, Leq, Lt, Ode, Real, RealVal,
 )
-from ...constraints.encoding_helpers import clause
 from ...constraints.substitution import substitution
 from ...utils.smt2_output import is_enabled, write_smt2
 from ...utils.statistics import query_size
@@ -19,6 +18,7 @@ from ..common.job import SolverJob
 from ..common.result import SolveResult, SolverStatus
 from ..common.solver import JobSolver
 from .converter import DRealConverter
+from .declarations import SharedDeclarations, declaration_inputs
 from .eval import DRealEvaluator
 from .options import get_dreal_solver_args
 
@@ -27,6 +27,16 @@ class dRealSolver(JobSolver):
     def __init__(self, config=None):
         super().__init__(config)
         self.converter = DRealConverter()
+        self._shared_declarations = None
+
+    @contextmanager
+    def shared_formula_scope(self, formula):
+        previous = self._shared_declarations
+        self._shared_declarations = SharedDeclarations(formula)
+        try:
+            yield
+        finally:
+            self._shared_declarations = previous
 
     def add_reset_cond(self, bound: int):
         result = list()
@@ -39,16 +49,7 @@ class dRealSolver(JobSolver):
 
     def get_declared_variables(self, const, time_horizon: float, time_bound: float):
         declare_list = list()
-        all_vars = set()
-        clause_set = clause(const)
-        variable_range = list()
-        for c in clause_set:
-            possible_range = isinstance(c, Eq) or isinstance(c, Lt) or isinstance(c, Leq) or isinstance(c,
-                                                                                                        Gt) or isinstance(
-                c, Geq)
-            if possible_range:
-                if c.is_range:
-                    variable_range.append(c)
+        all_vars, variable_range = declaration_inputs(const, self._shared_declarations)
 
         continuous_vars = set()
         time_vars = set()
@@ -58,9 +59,6 @@ class dRealSolver(JobSolver):
         consider_mode = set()
         global_clock = Real("g@clock")
         clock_vars.add(global_clock)
-        # for i in consts:
-        #     all_vars = all_vars.union(get_vars(i))
-        all_vars = get_vars(const)
         for i in all_vars:
             if isinstance(i, Real) and i.id.rfind("_") != i.id.find("_"):
                 continuous_vars.add(Real(i.id[0:i.id.find("_")]))
