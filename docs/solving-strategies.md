@@ -39,6 +39,15 @@ is used. With `concrete = "false"` (the default), two-step solving minimizes
 scenarios using unsatisfiable cores. With `-concrete`, it retains the complete
 Boolean and discrete assignment.
 
+### Constant rates in the discrete abstraction
+
+For both STL and reachability queries, generalized two-step solving uses
+constant ODE rates to rule out infeasible scenarios before refinement. If a
+mode has `d/dt[x] = 2`, selecting that mode for a segment of duration `d`
+requires `x_end = x_start + 2*d`. The endpoint here is the value before any
+jump reset. If every mode has the same rate, the equation applies regardless
+of the mode choice. Other variables can still follow state-dependent ODEs.
+
 ## Symbolic and explicit paths
 
 `path-strategy = "symbolic"` keeps mode and jump choices in the SMT encoding as

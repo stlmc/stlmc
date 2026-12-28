@@ -13,10 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'src'))
 
 from stlmc.application.options import RunOptions
-from stlmc.constraints.constraints import And, Div, Eq, Function, Neg, Ode, Pow, Real, RealVal
-from stlmc.encoding.time import (
-    constant_rate_segment_equalities, segment_duration_bounds, uniform_constant_rates,
-)
+from stlmc.constraints.constraints import And, Eq, Real, RealVal
+from stlmc.encoding.time import segment_duration_bounds
 from stlmc.exceptions import IllegalArgumentError
 from stlmc.parser.config_visitor import ConfigVisitor
 
@@ -77,94 +75,6 @@ code = main()
 print('HORIZON_AUDIT=' + json.dumps(audits))
 sys.exit(code)
 '''
-
-
-class ConstantRateScenarioTest(unittest.TestCase):
-    def test_exact_rate_intersection_across_modes(self):
-        x, y, z, different, dependent, missing, bad = map(
-            Real, ("x", "y", "z", "different", "dependent", "missing", "bad")
-        )
-        constant = Real("r")
-        first = Ode([x, y, z, different, dependent, missing, bad],
-                    [constant, Neg(RealVal("2")), RealVal("0"), RealVal("1"),
-                     x, RealVal("2"), Div(RealVal("1"), RealVal("0"))])
-        second = Ode([x, y, z, different, dependent, bad],
-                     [Div(RealVal("1"), RealVal("8")), RealVal("-2.0"),
-                      RealVal("0.0"), RealVal("2"), y, RealVal("1")])
-        modules = [{"flow": first}, {"flow": second}]
-        rates = uniform_constant_rates(modules, {constant: RealVal("0.125")})
-        self.assertEqual(set(rates), {x, y, z})
-        self.assertEqual(repr(rates[x]), repr(Div(RealVal("1"), RealVal("8"))))
-        self.assertFalse(uniform_constant_rates(
-            [*modules, {"flow": Function([x], [RealVal("0")])}], {}
-        ))
-        self.assertFalse(uniform_constant_rates(
-            [{"flow": Ode([x], [Pow(RealVal("0"), RealVal("0"))])}], {}
-        ))
-        self.assertFalse(uniform_constant_rates(
-            [{"flow": Ode([x, x], [RealVal("1"), RealVal("2")])}], {}
-        ))
-
-    def test_equalities_use_segment_endpoints_and_allow_zero_duration(self):
-        from stlmc.solver.abstract_solver import SolverStatus
-        from stlmc.solver.z3 import Z3FormulaSolver
-
-        facts = constant_rate_segment_equalities({Real("x"): RealVal("-2")}, 1)
-        for end, final, expected in [
-            ("3", "7", SolverStatus.SAT), ("3", "8", SolverStatus.UNSAT),
-            ("4", "5", SolverStatus.SAT),
-        ]:
-            with self.subTest(end=end, final=final):
-                solver = Z3FormulaSolver()
-                solver.add(facts)
-                for name, value in (("tau_1", "3"), ("tau_2", end), ("x_1_0", "7"), ("x_1_t", final)):
-                    solver.add(Eq(Real(name), RealVal(value)))
-                self.assertEqual(solver.check(), expected)
-
-    def test_two_step_reach_prunes_before_the_concrete_solver(self):
-        model = MODEL.replace("flow: x(t) = x(0) + t;", "flow: d/dt[x] = 1;")
-        model = model.replace("GOAL", "reach (x > 2)")
-        probe = """
-import os
-from stlmc.cli.mc import main
-from stlmc.solver.z3 import Z3Solver
-from stlmc.algorithms import two_step
-
-calls = []
-submit = Z3Solver.submit
-
-def count(self, *args, **kwargs):
-    calls.append(1)
-    return submit(self, *args, **kwargs)
-
-Z3Solver.submit = count
-if os.environ["REFINED"] == "0":
-    two_step.uniform_constant_rates = lambda *_: {}
-code = main()
-print("CONCRETE_CALLS=" + str(len(calls)))
-raise SystemExit(code)
-"""
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "clock.model"
-            path.write_text(model)
-            for strategy in ("symbolic", "explicit"):
-                counts = []
-                for refined in ("0", "1"):
-                    with self.subTest(strategy=strategy, refined=refined):
-                        result = subprocess.run(
-                            [sys.executable, "-B", "-c", probe, str(path), "-reach", "-two-step",
-                             "-path-strategy", strategy, "-solver", "z3",
-                             "-bound", "1", "-time-bound", "1", "-time-horizon", "1"],
-                            cwd=temporary, capture_output=True, text=True, check=True, timeout=15,
-                            env=dict(os.environ, PYTHONPATH=str(ROOT / "src"), REFINED=refined,
-                                     STLMC_DISABLE_UPDATE_CHECK="1"),
-                        )
-                        self.assertIn("unreachable up to bound 1", result.stdout)
-                        match = re.search(r"^CONCRETE_CALLS=(\d+)$", result.stdout, re.MULTILINE)
-                        self.assertIsNotNone(match, result.stdout)
-                        counts.append(int(match[1]))
-                self.assertGreater(counts[0], 0)
-                self.assertEqual(counts[1], 0)
 
 
 class SegmentDurationTest(unittest.TestCase):

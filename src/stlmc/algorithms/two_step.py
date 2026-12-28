@@ -24,9 +24,8 @@ from ..encoding.fully_stable_stl import (
     symbolic_goal,
 )
 from ..encoding.path import PathProvider, SymbolicPathProvider
-from ..encoding.time import (
-    constant_rate_segment_equalities, segment_duration_bounds, uniform_constant_rates,
-)
+from ..encoding.rate import RateEncoding
+from ..encoding.time import segment_duration_bounds
 from ..encoding.symbolic_discrete import (
     chi, formula_id, reach_checks_at_depth, reach_time_ordering, rho,
     symbolic_inf, symbolic_sup, time_ordering,
@@ -103,10 +102,11 @@ class TwoStepAlgorithm(Algorithm):
         if is_reach:
             model = goal.observe(model, goal_prop_dict, delta)
         model.boolean_abstract.clear()
-        rates = (uniform_constant_rates(model.modules, model.const_dict)
-                 if is_reach and is_generalized and isinstance(model, StlMC) else {})
+        rates = (RateEncoding(model.modules, model.const_dict)
+                 if is_generalized and isinstance(model, StlMC) else None)
         timing_probes = (
-            bool(rates) and options.solver == "dreal" and options.time_horizon > 0
+            is_reach and rates is not None and rates.has_common_rates
+            and options.solver == "dreal" and options.time_horizon > 0
             and callable(getattr(self.scenario_solver, "propose_reach_times", None))
         )
         if options.parallel and (core > 1 or not timing_probes):
@@ -182,13 +182,12 @@ class TwoStepAlgorithm(Algorithm):
             model_f_k, _ = model.k_step_consts(b)
             model_f_k_final, _ = model.k_step_consts(b, is_final=True)
             model_consts.append(model_f_k)
-            if rates:
-                # Necessary on every extension of this prefix. Keep these out
-                # of clause_set, the core solver, and concrete refinements.
-                equalities = constant_rate_segment_equalities(rates, b)
-                self.scenario_solver.add(equalities)
+            if rates is not None and rates.has_rates:
+                # The equations constrain this segment only, before any reset.
+                # Keep them out of clause_set, core minimization and refinement.
+                self.scenario_solver.add(rates.segment_constraints(b))
                 if timing_probes:
-                    rate_equalities.append(equalities)
+                    rate_equalities.append(rates.common_constraints(b))
 
             if not is_reach:
                 # corresponding stl depth
