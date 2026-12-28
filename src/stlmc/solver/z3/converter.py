@@ -19,25 +19,32 @@ from ..common.converter import Converter
 class Z3Converter(Converter):
     def __init__(self):
         self._atoms = None
+        self._boolean_assignments = None
 
     @contextmanager
     def conversion_scope(self, clauses):
-        """Reuse only stable arithmetic predicates and their Boolean assignments."""
-        previous = self._atoms
+        """Reuse stable predicates and literal translations for one scenario search."""
+        previous = self._atoms, self._boolean_assignments
         # Keep each source alive for the lifetime of its identity key. STLmc
         # expressions can overload equality and are mutable between searches.
         self._atoms = {
             id(atom): (atom, {}) for atom in clauses
             if isinstance(atom, (Eq, Neq, Geq, Gt, Leq, Lt))
         }
+        self._boolean_assignments = {}
         try:
             yield
         finally:
-            self._atoms = previous
+            self._atoms, self._boolean_assignments = previous
 
     def convert(self, formula):
         if self._atoms is None:
             return z3Obj(formula)
+
+        # Blocking clauses are rebuilt per candidate. Reuse their literals
+        # without retaining the whole clause or dropping auxiliary assignments.
+        if isinstance(formula, Not) and isinstance(formula.child, And):
+            return z3.Not(_conjunction([self.convert(c) for c in formula.child.children]))
 
         # The minimizer wraps the same atom in a fresh Eq on every candidate.
         # Keep the two polarities separate, and never cache a model evaluation.
@@ -45,6 +52,13 @@ class Z3Converter(Converter):
         if (isinstance(formula, Eq) and isinstance(formula.right, BoolVal)
                 and formula.right.value in ("True", "False")):
             atom, polarity = formula.left, formula.right.value
+            if isinstance(atom, Bool):
+                # Match the string symbol used by the Variable translator.
+                key = (str(atom.id), polarity)
+                if key not in self._boolean_assignments:
+                    self._boolean_assignments[key] = z3Obj(formula)
+                return self._boolean_assignments[key]
+
         entry = self._atoms.get(id(atom))
         if entry is None:
             return z3Obj(formula)
@@ -175,15 +189,17 @@ def _(const):
     return -x
 
 
+def _conjunction(terms):
+    if not terms:
+        return z3.BoolVal(True)
+    if len(terms) == 1:
+        return terms[0]
+    return z3.And(terms)
+
+
 @z3Obj.register(And)
 def _(const):
-    z3args = [z3Obj(c) for c in const.children]
-    if len(z3args) < 1:
-        return z3.BoolVal(True)
-    elif len(z3args) < 2:
-        return z3args[0]
-    else:
-        return z3.And(z3args)
+    return _conjunction([z3Obj(c) for c in const.children])
 
 
 @z3Obj.register(Or)

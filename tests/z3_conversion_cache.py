@@ -3,13 +3,14 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from stlmc.constraints.constraints import BoolVal, Eq, Gt, Real, RealVal
+from stlmc.constraints.constraints import And, Bool, BoolVal, Eq, Gt, Not, Real, RealVal
 from stlmc.exceptions import NotSupportedError
 from stlmc.solver.common import SolverStatus
-from stlmc.solver.z3 import Z3Converter, Z3IncrementalSolver
+from stlmc.solver.z3 import Z3Converter, Z3IncrementalSolver, z3Obj
 
 
 class Z3ConversionCacheTest(unittest.TestCase):
@@ -49,9 +50,11 @@ class Z3ConversionCacheTest(unittest.TestCase):
 
     def test_exception_discards_cached_terms(self):
         converter = Z3Converter()
+        flag = Eq(Bool("flag"), BoolVal("True"))
         with self.assertRaisesRegex(RuntimeError, "abort"):
             with converter.conversion_scope([self.atom]):
                 before = converter.convert(self.atom)
+                before_flag = converter.convert(flag)
                 raise RuntimeError("abort")
         self.assertIsNot(before, converter.convert(self.atom))
         self.assertIsNot(converter.convert(self.atom), converter.convert(self.atom))
@@ -59,6 +62,42 @@ class Z3ConversionCacheTest(unittest.TestCase):
             after = converter.convert(self.atom)
             self.assertIsNot(before, after)
             self.assertIs(after, converter.convert(self.atom))
+            self.assertIsNot(before_flag, converter.convert(flag))
+
+    def test_boolean_assignments_reuse_terms_by_symbol_and_polarity(self):
+        converter = Z3Converter()
+        with converter.conversion_scope([]):
+            positive = converter.convert(Eq(Bool("flag"), BoolVal("True")))
+            negative = converter.convert(Eq(Bool("flag"), BoolVal("False")))
+            self.assertIs(positive, converter.convert(Eq(Bool("flag"), BoolVal("True"))))
+            self.assertIs(negative, converter.convert(Eq(Bool("flag"), BoolVal("False"))))
+            self.assertTrue(negative.eq(z3Obj(Eq(Bool("flag"), BoolVal("False")))))
+            self.assertFalse(positive.eq(negative))
+            self.assertFalse(positive.eq(converter.convert(Eq(Bool("other"), BoolVal("True")))))
+            with self.assertRaises(NotSupportedError):
+                converter.convert(Eq(Bool("flag"), BoolVal(None)))
+        self.assertIsNot(positive, converter.convert(Eq(Bool("flag"), BoolVal("True"))))
+
+    def test_blocking_cubes_reuse_cached_children_and_keep_native_shape(self):
+        converter = Z3Converter()
+        arithmetic = Eq(self.atom, BoolVal("False"))
+        flag = Eq(Bool("flag"), BoolVal("True"))
+        unregistered = Gt(self.x, RealVal("2"))
+        cubes = [Not(And(children)) for children in ([], [arithmetic],
+                                                     [flag, arithmetic, unregistered])]
+        expected = [z3Obj(cube) for cube in cubes]
+        with converter.conversion_scope([self.atom]):
+            converter.convert(arithmetic)
+            converter.convert(flag)
+            with patch("stlmc.solver.z3.converter.z3Obj", wraps=z3Obj) as translate:
+                for _ in range(2):
+                    for cube, native in zip(cubes, expected):
+                        self.assertTrue(converter.convert(cube).eq(native))
+
+            converted = [call.args[0] for call in translate.call_args_list]
+            for cached in (self.atom, arithmetic, flag):
+                self.assertFalse(any(formula is cached for formula in converted))
+            self.assertEqual(sum(formula is unregistered for formula in converted), 2)
 
     def test_each_model_and_tracking_guard_remains_independent(self):
         solver = Z3IncrementalSolver()
