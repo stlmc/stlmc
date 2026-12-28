@@ -29,6 +29,7 @@ from ..encoding.symbolic_discrete import (
     chi, formula_id, reach_checks_at_depth, reach_time_ordering, rho,
     symbolic_inf, symbolic_sup, time_ordering,
 )
+from .arithmetic_clauses import ArithmeticClausePlan
 from .scenario_refinement import (
     assert_and_track_assignment, definitions_for_selected_modes,
     evaluated_arithmetic_literals, is_temporal_auxiliary,
@@ -463,9 +464,10 @@ class TwoStepAlgorithm(Algorithm):
         if is_generalized:
             arithmetic_clauses = arithmetic_clauses.union(clause(partition_const))
 
+        plan = ArithmeticClausePlan(arithmetic_clauses)
         with (
-            self.scenario_solver.conversion_scope(arithmetic_clauses),
-            self.minimize_solver.conversion_scope(arithmetic_clauses if is_generalized else ()),
+            self.scenario_solver.conversion_scope(plan.clauses),
+            self.minimize_solver.conversion_scope(plan.clauses if is_generalized else ()),
         ):
             while True:
                 raise_if_interrupted()
@@ -500,8 +502,7 @@ class TwoStepAlgorithm(Algorithm):
                                 neg_dict[track_id] = Eq(variable, true)
 
                         real_dict = dict()
-                        for literal in evaluated_arithmetic_literals(
-                                arithmetic_clauses, numeric_variables, model_assignment):
+                        for literal in plan.evaluate(numeric_variables, model_assignment):
                             track_id = "p@real_{}".format(id(literal.left))
                             real_dict[track_id] = literal
                             self.minimize_solver.track(literal, track_id)
@@ -597,9 +598,7 @@ class TwoStepAlgorithm(Algorithm):
                             if variable not in active_abstraction or variable in concrete_abstraction
                         ]
                         bool_ids = {"p@{}".format(variable.id) for variable in boolean_values}
-                        concrete_literals.extend(evaluated_arithmetic_literals(
-                            arithmetic_clauses, numeric_variables, model_assignment
-                        ))
+                        concrete_literals.extend(plan.evaluate(numeric_variables, model_assignment))
 
                         if len(concrete_literals) == 0:
                             raise NotSupportedError("cannot construct a concrete scenario without Boolean choices")

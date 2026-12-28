@@ -8,6 +8,7 @@ from ..constraints.constraints import (
 from ..constraints.analysis import get_vars
 from ..constraints.substitution import substitution
 from ..solver.common import SolverStatus
+from .arithmetic_clauses import ArithmeticClausePlan
 
 
 def scenario_enumeration_finished(status: SolverStatus) -> bool:
@@ -32,12 +33,8 @@ def assert_and_track_assignment(solver, formula: Formula, valuation: BoolVal,
 
 def evaluated_arithmetic_literals(clauses: Set[Formula],
                                    real_set: Set[Variable], model) -> List[Eq]:
-    """Return exact truth assignments for clauses determined by real variables."""
-    literals = []
-    for clause_formula in clauses:
-        if get_vars(clause_formula).intersection(real_set):
-            literals.append(Eq(clause_formula, model.eval(clause_formula)))
-    return literals
+    """Evaluate a single model without retaining a plan between calls."""
+    return ArithmeticClausePlan(clauses).evaluate(real_set, model)
 
 
 def definitions_for_selected_modes(boolean_abstract, model):
