@@ -54,6 +54,19 @@ def definitions_for_selected_modes(boolean_abstract, model):
     return selected
 
 
+def scenario_definition_links(abstraction, path, *context, preprocess: bool) -> And:
+    """Restore flow and invariant definitions for one STL or reach candidate.
+
+    Only assignments retained in this candidate's path may simplify its links.
+    Shared formulas can reference additional definitions even after minimization.
+    """
+    if not preprocess:
+        return And([Eq(flag, definition) for flag, definition in abstraction.items()])
+    return relevant_boolean_abstract_links(
+        abstraction, And([path, *context]), boolean_core_assignments(path),
+    )
+
+
 def relevant_boolean_abstract_links(boolean_abstract: Dict[Bool, Formula],
                                     roots: Formula,
                                     assignments=None) -> Formula:
@@ -111,5 +124,6 @@ __all__ = [
     "boolean_core_assignments",
     "evaluated_arithmetic_literals",
     "relevant_boolean_abstract_links",
+    "scenario_definition_links",
     "scenario_enumeration_finished",
 ]

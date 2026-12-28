@@ -6,7 +6,6 @@ from ..constraints.constraints import (
 )
 from ..constraints.analysis import size_of_tree
 from ..constraints.encoding_helpers import clause
-from ..constraints.substitution import substitution
 from ..execution.runner import Algorithm, NormalRunner, ParallelAlgRunner
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal, ReachGoal
@@ -31,10 +30,9 @@ from ..encoding.symbolic_discrete import (
     symbolic_inf, symbolic_sup, time_ordering,
 )
 from .scenario_refinement import (
-    assert_and_track_assignment, boolean_core_assignments, definitions_for_selected_modes,
+    assert_and_track_assignment, definitions_for_selected_modes,
     evaluated_arithmetic_literals, is_temporal_auxiliary,
-    relevant_boolean_abstract_links,
-    scenario_enumeration_finished,
+    scenario_definition_links, scenario_enumeration_finished,
 )
 from ..encoding.symbolic_ids import (
     depth2bound, inv_index_info, rename, type1_index_info, type1_info,
@@ -401,6 +399,22 @@ class TwoStepAlgorithm(Algorithm):
         pending_candidates: List[Tuple[Formula, Formula]] = []
         pending_probes: List[Tuple[Formula, Formula]] = []
         pending_scenarios: List[int] = []
+
+        # Every candidate and any timing proposal must respect all declared
+        # ranges, even when minimization drops the corresponding literals.
+        range_const = And([model.make_range_consts(k)[0] for k in range(bound + 1)])
+
+        def refinement_candidate(abstraction, path, extra_time):
+            links = scenario_definition_links(
+                abstraction, path, stl_final, full_matching, extra_time, explicit_path,
+                preprocess=smt_preprocess,
+            )
+            if is_generalized:
+                common = And([stl_final, range_const, links, explicit_path, duration_const])
+            else:
+                common = And([stl_final, partition_const, range_const, links, explicit_path])
+            return common, And([path, extra_time])
+
         def submit_pending_batch():
             nonlocal submitted
             if len(pending_candidates) == 0:
@@ -532,49 +546,9 @@ class TwoStepAlgorithm(Algorithm):
                     _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
                     extra_time_path_const = time_path2const(extra_time_path)
 
-                    if smt_preprocess:
-                        model_abstract_const = relevant_boolean_abstract_links(
-                            active_abstraction,
-                            And([
-                                path_const, stl_final,
-                                full_matching, extra_time_path_const,
-                                explicit_path,
-                            ]),
-                            boolean_core_assignments(path_const),
-                        )
-                    else:
-                        model_abstract_const = And([
-                            Eq(v, definition) for v, definition in active_abstraction.items()
-                        ])
-
-                    # to avoid omitting range consts due to unsat core
-                    range_consts = list(map(lambda t: t[0], [model.make_range_consts(d) for d in range(0, bound + 1)]))
-                    range_const = And(range_consts)
-
-                    # Split scenario-specific and shared constraints so an OR
-                    # batch does not duplicate the full flow/invariant model.
-                    if model.is_gen_reach_condition() and not smt_preprocess:
-                        reduction_dict = dict()
-                        for mac in model_abstract_const.children:
-                            assert isinstance(mac, Eq)
-                            reduction_dict[mac.left] = mac.right
-                        scenario_part = substitution(
-                            And([path_const, extra_time_path_const]),
-                            reduction_dict,
-                        )
-                        common_part = substitution(
-                            And([stl_final, range_const, explicit_path,
-                                 duration_const]), reduction_dict
-                        )
-                    else:
-                        scenario_part = And(
-                            [path_const, extra_time_path_const]
-                        )
-                        common_part = And(
-                            [stl_final, range_const, model_abstract_const,
-                             explicit_path, duration_const]
-                        )
-
+                    common_part, scenario_part = refinement_candidate(
+                        active_abstraction, path_const, extra_time_path_const,
+                    )
                     pending_candidates.append((common_part, scenario_part))
                     if timing_context is not None:
                         time_horizon, time_base = timing_context
@@ -631,47 +605,9 @@ class TwoStepAlgorithm(Algorithm):
                     p_bools = pick_time_and_props(bool_ids, sub_formulas)
                     _, extra_time_path = assn2path(p_bools, sub_formulas, tau_max)
                     extra_time_path_const = time_path2const(extra_time_path)
-                    if smt_preprocess:
-                        model_abstract_const = relevant_boolean_abstract_links(
-                            concrete_abstraction,
-                            And([
-                                concrete_path, stl_final,
-                                full_matching, extra_time_path_const,
-                                explicit_path,
-                            ]),
-                            boolean_core_assignments(concrete_path),
-                        )
-                    else:
-                        model_abstract_const = And(
-                            [Eq(v, definition) for v, definition in concrete_abstraction.items()]
-                        )
-                    range_const = And(
-                        [model.make_range_consts(depth)[0] for depth in range(0, bound + 1)]
-                    )
-
-                    if model.is_gen_reach_condition() and not smt_preprocess:
-                        reduction_dict = {
-                            mac.left: mac.right for mac in model_abstract_const.children
-                            if isinstance(mac, Eq)
-                        }
-                        scenario_part = substitution(
-                            And([concrete_path, extra_time_path_const]),
-                            reduction_dict,
-                        )
-                        common_part = substitution(
-                            And([stl_final, partition_const, range_const,
-                                 explicit_path]), reduction_dict
-                        )
-                    else:
-                        scenario_part = And(
-                            [concrete_path, extra_time_path_const]
-                        )
-                        common_part = And(
-                            [stl_final, partition_const, range_const,
-                             model_abstract_const, explicit_path]
-                        )
-
-                    pending_candidates.append((common_part, scenario_part))
+                    pending_candidates.append(refinement_candidate(
+                        concrete_abstraction, concrete_path, extra_time_path_const,
+                    ))
                     pending_scenarios.append(counter)
                     self.runner.record_scenario_generated()
                     printer.scenario_progress(reported_bound, **self.runner.progress_snapshot())

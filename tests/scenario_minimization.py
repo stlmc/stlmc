@@ -16,8 +16,8 @@ from stlmc.encoding.batching import (
     candidate_batch_formula, partitioned_candidate_batch_formula,
 )
 from stlmc.algorithms.two_step import (
-    assert_and_track_assignment, boolean_core_assignments, get_bools,
-    evaluated_arithmetic_literals, relevant_boolean_abstract_links,
+    assert_and_track_assignment, get_bools,
+    evaluated_arithmetic_literals,
     rename, scenario_enumeration_finished, time_path2const, type1_index_info,
 )
 from stlmc.encoding.static_learning import renamed_discrete_variable
@@ -25,7 +25,9 @@ from stlmc.encoding.model_linking import path2const, contradiction_gen
 from stlmc.encoding.symbolic_discrete import chi
 from stlmc.solver.abstract_solver import SolverStatus
 from stlmc.solver.z3 import Z3FormulaSolver, z3Obj
-from stlmc.algorithms.scenario_refinement import is_temporal_auxiliary
+from stlmc.algorithms.scenario_refinement import (
+    boolean_core_assignments, is_temporal_auxiliary, relevant_boolean_abstract_links,
+)
 from stlmc.algorithms.shared_stl import bounded_proposition_matching
 
 

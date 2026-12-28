@@ -39,6 +39,25 @@ is used. With `concrete = "false"` (the default), two-step solving minimizes
 scenarios using unsatisfiable cores. With `-concrete`, it retains the complete
 Boolean and discrete assignment.
 
+### SMT preprocessing
+
+Two-step solving restores flow and invariant definitions the same way for
+STL and reachability. This applies to both generalized and concrete scenarios.
+
+- With `smt-preprocess = "false"` (the default), each Boolean flag in the
+  active abstraction is linked to its definition by an equality.
+- With `smt-preprocess = "true"`, STLmc keeps only definitions needed by the
+  scenario and its accompanying constraints, including indirect dependencies.
+  If the scenario fixes a flag to true, STLmc asserts its definition directly.
+  If it fixes the flag to false, STLmc asserts the negated definition. Other
+  required flags keep their equality links.
+
+For example, if a scenario fixes `B = false` and `B` represents an invariant
+`F`, the refinement retains `B = false` and asserts `not F`. The original
+scenario still determines which paths to exclude after an unsuccessful check.
+The CLI flag `-smt-preprocess` enables this option. One-step solving does
+not use it.
+
 ### Constant rates in the discrete abstraction
 
 For both STL and reachability queries, generalized two-step solving uses
