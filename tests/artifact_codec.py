@@ -114,7 +114,8 @@ class ArtifactCodecTest(unittest.TestCase):
 
     def test_yices_assignment_uses_exact_names_not_pretty_printer(self):
         try:
-            from stlmc.solver import yices as backend
+            from stlmc.solver.yices import YicesEvaluator
+            import yices as backend
         except (ImportError,OSError) as error:
             self.skipTest('optional Yices binding/native library unavailable: '+str(error))
         names={1:'real_'+'r'*120,2:'int_'+'i'*120,3:'bool_'+'b'*120}
@@ -128,7 +129,7 @@ class ArtifactCodecTest(unittest.TestCase):
                 mock.patch.object(backend.Terms,'is_real',side_effect=lambda term:term==1), \
                 mock.patch.object(backend.Terms,'is_int',side_effect=lambda term:term==2), \
                 mock.patch.object(backend.Terms,'is_bool',side_effect=lambda term:term==3):
-            assignments=backend.YicesAssignment(model).get_assignments()
+            assignments=YicesEvaluator(model).get_assignments()
         self.assertEqual({variable.id for variable in assignments},set(names.values()))
         self.assertEqual(assignments[c.Real(names[1])].value,'0.25')
         self.assertEqual(assignments[c.Int(names[2])].value,'7')
@@ -136,7 +137,8 @@ class ArtifactCodecTest(unittest.TestCase):
 
     def test_native_yices_assignment_preserves_long_symbol_names(self):
         try:
-            from stlmc.solver import yices as backend
+            from stlmc.solver.yices import YicesEvaluator
+            import yices as backend
         except (ImportError,OSError) as error:
             self.skipTest('optional Yices binding/native library unavailable: '+str(error))
         names={c.Real:'real_'+'r'*120,c.Int:'int_'+'i'*120,c.Bool:'bool_'+'b'*120}
@@ -153,7 +155,7 @@ class ArtifactCodecTest(unittest.TestCase):
                 context.assert_formula(backend.Terms.eq(term,rhs))
             self.assertEqual(context.check_context(),backend.Status.SAT)
             model=backend.Model.from_context(context,1)
-            assignments=backend.YicesAssignment(model).get_assignments()
+            assignments=YicesEvaluator(model).get_assignments()
             for kind,name in names.items():self.assertIn(kind(name),assignments)
         finally:
             if model is not None:model.dispose()

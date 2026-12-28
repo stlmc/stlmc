@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from stlmc.constraints.constraints import And, Or
 from stlmc.solver.dreal import drealObj
 from stlmc.exceptions import SolverUnavailableError
-from stlmc.solver import dreal_runtime as runtime
+from stlmc.solver.dreal import runtime
 
 VERSION = (0, "dReal v3.16.12 (commit test)", "")
 SAT = (0, "Solution:\ng_0_t : [-10, 10] = [8, 8]\n"

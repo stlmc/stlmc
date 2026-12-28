@@ -27,7 +27,7 @@ from .dependency_policy import (
     DREAL_KNOWN_LIMITATIONS_WARNING,
 )
 from ..exceptions import SolverUnavailableError
-from ..solver.dreal_runtime import validate_dreal_runtime
+from ..solver.dreal.runtime import validate_dreal_runtime
 from .install_receipts import write_dreal_receipt
 
 

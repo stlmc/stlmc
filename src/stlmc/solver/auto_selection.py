@@ -84,7 +84,7 @@ def solver_candidates(model, goals, definitions):
 def _probe_child(name, sections):
     """Executed in one disposable process; no installer version policy."""
     from ..objects.configuration import Configuration, Section
-    from .solver_factory import SolverFactory
+    from .factory import SolverFactory
 
     configuration = Configuration()
     for section_name, arguments in sections.items():
@@ -98,7 +98,7 @@ def _probe_child(name, sections):
         solver = SolverFactory().generate_solver(configuration)
         if name != "dreal":
             from ..constraints.constraints import Eq, Real, RealVal
-            from .abstract_solver import SolverStatus
+            from .common import SolverStatus
             result = solver.solve(Eq(Real("stlmc_runtime_probe"), RealVal("1")), timeout=5)
             if result.status is not SolverStatus.SAT:
                 raise SolverUnavailableError("basic SAT probe returned {}".format(result.status))
@@ -126,7 +126,7 @@ def probe_solver_runtime(name, configuration):
         # The validator already isolates and reaps each native subprocess.
         # Do not put that supervisor inside another killable probe process:
         # its native child has its own process group and could outlive it.
-        from .dreal_runtime import validate_dreal_runtime
+        from .dreal.runtime import validate_dreal_runtime
         try:
             executable = configuration.get_section("dreal").get_value("executable-path")
             if executable == "dReal":

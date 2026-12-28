@@ -5,14 +5,14 @@ import unittest
 import z3
 
 from stlmc.constraints.constraints import And, Bool, Eq, Gt, Lt, Real, RealVal
-from stlmc.solver.abstract_solver import SolverStatus
+from stlmc.solver.common import SolverStatus
 from stlmc.solver.dreal import drealObj
-from stlmc.solver.z3 import Z3FormulaSolver, z3Obj
+from stlmc.solver.z3 import Z3IncrementalSolver, z3Obj
 
 
 class ReachTimingProposalTest(unittest.TestCase):
     def test_exact_grid_proposal_respects_path_and_keeps_scenario_state(self):
-        solver = Z3FormulaSolver()
+        solver = Z3IncrementalSolver()
         start, jump, end = (Real(f"tau_{index}") for index in range(3))
         choose = Bool("choose")
         solver.add(And([Eq(start, RealVal("0")), choose]))
@@ -37,7 +37,7 @@ class ReachTimingProposalTest(unittest.TestCase):
         self.assertNotIn(end, solver.scenario_model()[2])
 
     def test_empty_grid_intersection_leaves_satisfiable_scenario(self):
-        solver = Z3FormulaSolver()
+        solver = Z3IncrementalSolver()
         start, arrival, end = (Real(f"tau_{index}") for index in range(3))
         solver.add(Eq(start, RealVal("0")))
         path = And([

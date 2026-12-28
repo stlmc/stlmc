@@ -11,7 +11,7 @@ from stlmc.constraints.constraints import (
 )
 from stlmc.parser.config_visitor import ConfigVisitor
 from stlmc.solver.cvc5 import CVC5Solver
-from stlmc.solver.solver_factory import SolverFactory
+from stlmc.solver.factory import SolverFactory
 
 
 class CVC5SolverTest(unittest.TestCase):

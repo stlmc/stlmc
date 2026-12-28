@@ -90,7 +90,7 @@ class AutoSolverTest(unittest.TestCase):
                 self.assertFalse(auto.probe_solver_runtime("z3", self.config)[0])
 
     def test_dreal_uses_the_native_supervisor_without_nesting_process_groups(self):
-        with mock.patch('stlmc.solver.dreal_runtime.validate_dreal_runtime',
+        with mock.patch('stlmc.solver.dreal.runtime.validate_dreal_runtime',
                         return_value={"version": "dReal v3.test"}) as validate, \
                 mock.patch.object(auto, "find_dreal", return_value="/native/dReal"), \
                 mock.patch.object(auto.subprocess, "Popen") as launch:

@@ -9,7 +9,7 @@ from ..constraints.constraints import Formula
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal
 from ..objects.model import Model
-from ..solver.abstract_solver import JobSolver, SolveResult, SolverStatus
+from ..solver.common import JobSolver, SolveResult, SolverStatus
 from ..utils.interrupt import raise_if_interrupted
 from ..utils.print import Printer
 from .cleanup import terminate_workers

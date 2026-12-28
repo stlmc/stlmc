@@ -350,7 +350,7 @@ def build_dreal(destination, jobs=None):
             executable.parent.mkdir()
             shutil.copy2(str(build / "dReal"), str(executable))
             from .native_linkage import audit_static_linkage
-            from ..solver.dreal_runtime import validate_dreal_runtime
+            from ..solver.dreal.runtime import validate_dreal_runtime
             linkage = audit_static_linkage(executable)
             runtime = validate_dreal_runtime(executable)
             runtime = dict(runtime, observed_staging_executable=str(executable),

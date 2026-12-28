@@ -74,7 +74,7 @@ class ScenarioPreprocessingTest(unittest.TestCase):
         from stlmc.constraints.constraints import Eq, Real, RealVal
         from stlmc.objects.goal import ReachGoal
         from stlmc.parser.model_visitor import ModelVisitor
-        from stlmc.solver.z3 import Z3FormulaSolver
+        from stlmc.solver.z3 import Z3IncrementalSolver
 
         for preprocess in (False, True):
             with self.subTest(preprocess=preprocess):
@@ -85,12 +85,12 @@ class ScenarioPreprocessingTest(unittest.TestCase):
                     concrete=False, smt_preprocess=preprocess,
                 )
                 algorithm = TwoStepAlgorithm(
-                    scenario_solver_factory=Z3FormulaSolver, core_solver_factory=Z3FormulaSolver,
+                    scenario_solver_factory=Z3IncrementalSolver, core_solver_factory=Z3IncrementalSolver,
                     options=options,
                 )
                 goal = ReachGoal(Eq(Real("x"), RealVal("1")))
                 # Stop at the proposal so this test needs no native dReal installation.
-                with patch.object(Z3FormulaSolver, "propose_reach_times",
+                with patch.object(Z3IncrementalSolver, "propose_reach_times",
                                   side_effect=StopIteration) as propose:
                     with self.assertRaises(StopIteration):
                         algorithm.run(model, goal, {}, None, None, Mock())

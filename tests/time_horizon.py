@@ -36,8 +36,8 @@ from stlmc.cli.mc import main
 from stlmc.algorithms.two_step import TwoStepAlgorithm
 import stlmc.algorithms.two_step as module
 from stlmc.constraints.constraints import And
-from stlmc.solver.z3 import Z3FormulaSolver
-from stlmc.solver.abstract_solver import SolverStatus
+from stlmc.solver.z3 import Z3IncrementalSolver
+from stlmc.solver.common import SolverStatus
 expected = None
 audits = {'batches': 0, 'cores_without_horizon_tracks': 0}
 original_context = TwoStepAlgorithm.scenario_check
@@ -46,12 +46,12 @@ def context(self, *args, **kwargs):
     expected = kwargs['duration_const']
     return original_context(self, *args, **kwargs)
 TwoStepAlgorithm.scenario_check = context
-original_core = Z3FormulaSolver.unsat_core
+original_core = Z3IncrementalSolver.unsat_core
 def core(self):
     result = original_core(self)
     horizon = {repr(item) for item in expected.children}
     reduced = {tag for tag in result if repr(self._tracked[tag]) not in horizon}
-    replay = Z3FormulaSolver()
+    replay = Z3IncrementalSolver()
     for item in self._assertions:
         replay.add(item)
     for tag in reduced:
@@ -61,7 +61,7 @@ def core(self):
     if not any(repr(self._tracked[tag]) in horizon for tag in result):
         audits['cores_without_horizon_tracks'] += 1
     return result
-Z3FormulaSolver.unsat_core = core
+Z3IncrementalSolver.unsat_core = core
 original_batch = module.partitioned_candidate_batch_formula
 def batch(candidates, partition):
     for common, scenario in candidates:
@@ -107,13 +107,13 @@ class SegmentDurationTest(unittest.TestCase):
 
     def test_native_formula_respects_zero_exact_boundary_and_overflow(self):
         try:
-            from stlmc.solver.z3 import Z3FormulaSolver
+            from stlmc.solver.z3 import Z3IncrementalSolver
         except ImportError as error:
             self.skipTest(str(error))
-        from stlmc.solver.abstract_solver import SolverStatus
+        from stlmc.solver.common import SolverStatus
         for times, expected in (((0, 0, 1), True), ((0, 1, 2), True),
                                 ((0, 1.01, 2), False), ((0, -0.01, 0), False)):
-            solver = Z3FormulaSolver()
+            solver = Z3IncrementalSolver()
             solver.add(segment_duration_bounds(1, 1))
             for index, value in enumerate(times):
                 solver.add(Eq(Real('tau_{}'.format(index)), RealVal(str(value))))

@@ -7,7 +7,7 @@ from ..constraints.constraints import (
 )
 from ..constraints.analysis import get_vars
 from ..constraints.substitution import substitution
-from ..solver.abstract_solver import SolverStatus
+from ..solver.common import SolverStatus
 
 
 def scenario_enumeration_finished(status: SolverStatus) -> bool:

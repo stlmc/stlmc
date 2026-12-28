@@ -45,7 +45,7 @@ class SolverCapabilityTest(unittest.TestCase):
         from unittest.mock import patch
         from stlmc.constraints.constraints import And, Bool, BoolVal, Eq, Implies, Not
         from stlmc.parser.config_visitor import ConfigVisitor
-        from stlmc.solver.z3 import Z3Solver, Z3FormulaSolver
+        from stlmc.solver.z3 import Z3Solver, Z3IncrementalSolver
         from stlmc.solver.yices import YicesSolver
         from stlmc.solver.cvc5 import CVC5Solver
 
@@ -71,9 +71,9 @@ class SolverCapabilityTest(unittest.TestCase):
                         self.assertEqual(str(values[q].value).lower(), 'false')
                         self.assertEqual(float(values[x].value), 2)
         # The incremental solver must retain the original tracked formulas.
-        with patch('stlmc.solver.z3.propagate_boolean_constants', create=True,
+        with patch('stlmc.solver.z3.incremental.propagate_boolean_constants', create=True,
                    side_effect=AssertionError('core must not simplify')) as simplify:
-            core = Z3FormulaSolver()
+            core = Z3IncrementalSolver()
             core.add(feasible)
             core.track(Eq(x, RealVal('3')), 'final_conflict')
             core.check()

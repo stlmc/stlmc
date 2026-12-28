@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from stlmc.constraints.constraints import (
     And, Bool, BoolVal, Div, Eq, Geq, Gt, Int, IntVal, Lt, Not, Or, Real, RealVal,
 )
-from stlmc.solver.abstract_solver import SolverStatus
-from stlmc.solver.solver_factory import SolverFactory
+from stlmc.solver.common import SolverStatus
+from stlmc.solver.factory import SolverFactory
 from stlmc.exceptions import SolverUnavailableError
 from stlmc.utils.interrupt import (
     StlmcInterrupted, clear_interrupt, request_interrupt,
@@ -24,7 +24,7 @@ from stlmc.utils.interrupt import (
 class BackendContract:
     def factory(self):
         try:
-            factory = SolverFactory().generate_formula_solver_factory(self.backend)
+            factory = SolverFactory().generate_incremental_solver_factory(self.backend)
             factory()
         except (SolverUnavailableError, ImportError, OSError) as error:
             self.skipTest(str(error))
@@ -69,14 +69,14 @@ class BackendContract:
         self.assertEqual(s.check(), SolverStatus.UNSAT)
         core = s.unsat_core()
         self.assertEqual(core, set(literals))
-        from stlmc.solver.z3 import Z3FormulaSolver
-        replay = Z3FormulaSolver()
+        from stlmc.solver.z3 import Z3IncrementalSolver
+        replay = Z3IncrementalSolver()
         replay.add(background)
         replay.add(assignment)
         for key in core:
             replay.add(literals[key])
         self.assertEqual(replay.check(), SolverStatus.UNSAT)
-        replay = Z3FormulaSolver()
+        replay = Z3IncrementalSolver()
         replay.add(background)
         for key in core:
             replay.add(literals[key])
@@ -307,10 +307,10 @@ def unavailable_yices(name, package=None):
         raise RuntimeError('optional native library missing')
     return original_import(name, package)
 importlib.import_module = unavailable_yices
-from stlmc.solver.cvc5 import CVC5FormulaSolver
+from stlmc.solver.cvc5 import CVC5IncrementalSolver
 from stlmc.constraints.constraints import BoolVal
-from stlmc.solver.abstract_solver import SolverStatus
-solver = CVC5FormulaSolver()
+from stlmc.solver.common import SolverStatus
+solver = CVC5IncrementalSolver()
 solver.add(BoolVal('True'))
 assert solver.check() is SolverStatus.SAT
 '''
@@ -324,24 +324,24 @@ class FactorySelectionTest(unittest.TestCase):
     def test_env_roles_are_independent_and_core_defaults_to_z3(self):
         for backend in ("cvc5", "yices"):
             try:
-                SolverFactory().generate_formula_solver_factory(backend)
+                SolverFactory().generate_incremental_solver_factory(backend)
             except SolverUnavailableError as error:
                 self.skipTest(str(error))
         with mock.patch.dict(os.environ, {"STLMC_SCENARIO_SOLVER": "cvc5"}, clear=True):
             f = SolverFactory()
-            self.assertEqual(f.generate_formula_solver_factory().__name__, "CVC5FormulaSolver")
-            self.assertEqual(f.generate_formula_solver_factory(role="core").__name__, "Z3FormulaSolver")
+            self.assertEqual(f.generate_incremental_solver_factory().__name__, "CVC5IncrementalSolver")
+            self.assertEqual(f.generate_incremental_solver_factory(role="core").__name__, "Z3IncrementalSolver")
         with mock.patch.dict(os.environ, {"STLMC_SCENARIO_SOLVER": "z3", "STLMC_CORE_SOLVER": "yices"}):
-            self.assertEqual(f.generate_formula_solver_factory(role="core").__name__, "YicesFormulaSolver")
+            self.assertEqual(f.generate_incremental_solver_factory(role="core").__name__, "YicesIncrementalSolver")
 
     def test_unknown_backend_is_explicit(self):
         with self.assertRaisesRegex(SolverUnavailableError, "unknown internal core solver"):
-            SolverFactory().generate_formula_solver_factory("missing", role="core")
+            SolverFactory().generate_incremental_solver_factory("missing", role="core")
 
     def test_native_import_failure_has_role_and_install_hint(self):
         with mock.patch("importlib.import_module", side_effect=RuntimeError("native library absent")):
             with self.assertRaisesRegex(SolverUnavailableError, "yices.*core.*stlmc-installer install --solver yices"):
-                SolverFactory().generate_formula_solver_factory("yices", role="core")
+                SolverFactory().generate_incremental_solver_factory("yices", role="core")
 
     def test_legacy_no_argument_scenario_override_does_not_select_core(self):
         class LegacyFactory(SolverFactory):
@@ -350,7 +350,7 @@ class FactorySelectionTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"STLMC_CORE_SOLVER": "z3"}):
             factory = LegacyFactory()
             self.assertEqual(factory.generate_formula_solver_factory(), "custom-scenario")
-            self.assertEqual(factory.generate_core_solver_factory().__name__, "Z3FormulaSolver")
+            self.assertEqual(factory.generate_core_solver_factory().__name__, "Z3IncrementalSolver")
 
 
 if __name__ == "__main__":

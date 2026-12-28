@@ -7,7 +7,7 @@ from ..constraints.encoding_helpers import clause, ordered_clause
 from ..constraints.robustness_transform import relaxing
 from ..constraints.substitution import substitution
 from ..objects.model import Model, module_transitions
-from ..solver.abstract_solver import IncrementalFormulaSolver, SolverStatus
+from ..solver.common import IncrementalSolver, SolverStatus
 
 
 def renamed_discrete_variable(variable: Variable, bound: int):
@@ -91,7 +91,7 @@ class StaticLearner:
             assert i not in mode_rename_dict
             mode_rename_dict[i] = mode_rename_dict_at
 
-        contra_solver: IncrementalFormulaSolver = self.solver_factory("QF_LRA")
+        contra_solver: IncrementalSolver = self.solver_factory("QF_LRA")
         for i in range(0, int(bound) + 1):
             assert i in cont_rename_dict_0
             assert i in cont_rename_dict_t

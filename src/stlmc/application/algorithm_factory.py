@@ -7,10 +7,10 @@ from .options import RunOptions
 
 
 class AlgorithmFactory:
-    def __init__(self, config: Configuration, formula_solver_factory,
+    def __init__(self, config: Configuration, incremental_solver_factory,
                  core_solver_factory=None):
         self.config = config
-        self.formula_solver_factory = formula_solver_factory
+        self.incremental_solver_factory = incremental_solver_factory
         self.core_solver_factory = core_solver_factory
 
     def generate(self):
@@ -18,11 +18,11 @@ class AlgorithmFactory:
         path_provider = make_path_provider(options.path_strategy)
         if options.two_step:
             continuous_solving = TwoStepAlgorithm(
-                path_provider, self.formula_solver_factory, options,
+                path_provider, self.incremental_solver_factory, options,
                 core_solver_factory=self.core_solver_factory,
             )
         else:
             continuous_solving = OneStepAlgorithm(
-                path_provider, self.formula_solver_factory, options
+                path_provider, self.incremental_solver_factory, options
             )
         return ModelCheckingAlgorithm(continuous_solving)

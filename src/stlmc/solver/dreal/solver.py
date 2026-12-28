@@ -1,92 +1,32 @@
 import os
-import platform
 import re
 import subprocess
 import tempfile
 import threading
 import time
 from decimal import Decimal
-from functools import singledispatch
-from typing import List
 
-from ..constraints.constraints import (
-    Add, And, Arccos, Arcsin, Arctan, Bool, BoolVal, Constraint, Cos, Div,
-    Eq, Forall, Function, Geq, Gt, Implies, Int, IntVal, Integral, Leq, Lt,
-    Mul, Neg, Neq, Not, Ode, Or, Pow, Real, RealVal, Sin, Sqrt, Sub, Tan,
-    Variable,
+from ...constraints.analysis import get_vars, size_of_tree
+from ...constraints.boolean_simplification import propagate_boolean_constants
+from ...constraints.constraints import (
+    Bool, Eq, Function, Geq, Gt, Int, Integral, Leq, Lt, Ode, Real, RealVal,
 )
-from ..constraints.analysis import get_max_bound, get_vars, size_of_tree
-from ..constraints.encoding_helpers import clause
-from ..constraints.logical_normalization import reduce_not
-from ..constraints.normalization import reverse_inequality, substitution_zero2t
-from ..constraints.substitution import substitution
-from ..constraints.translation import make_dynamics_consts, make_forall_consts
-from ..exceptions import NotSupportedError
-from ..solver.abstract_solver import (
-    JobSolver, SolveResult, SolverJob, SolverStatus,
-)
-from ..solver.assignment import Assignment
-from ..solver.dreal_utils import get_dreal_solver_args
-from ..utils.smt2_output import is_enabled, write_smt2
-from ..constraints.boolean_simplification import propagate_boolean_constants
+from ...constraints.encoding_helpers import clause
+from ...constraints.substitution import substitution
+from ...utils.smt2_output import is_enabled, write_smt2
+from ..common.job import SolverJob
+from ..common.result import SolveResult, SolverStatus
+from ..common.solver import JobSolver
+from .converter import DRealConverter
+from .eval import DRealEvaluator
+from .options import get_dreal_solver_args
 
-
-class DrealInterval(RealVal):
-    """A dReal interval box with a midpoint usable by legacy consumers."""
-
-    def __init__(self, lower: str, upper: str):
-        self.lower = str(lower).strip()
-        self.upper = str(upper).strip()
-        midpoint = (float(self.lower) + float(self.upper)) / 2
-        # ``format(..., "f")`` defaults to six fractional digits.  A dReal
-        # box can be narrower than that, in which case the rounded value may
-        # no longer belong to the box it represents.  ``repr`` preserves
-        # enough precision to round-trip the computed float.
-        super().__init__(repr(midpoint))
-
-    @property
-    def midpoint(self) -> str:
-        return self.value
-
-
-class DrealAssignment(Assignment):
-    def __init__(self, _dreal_model, *, sat_kind="sat", delta=None):
-        self._dreal_model = _dreal_model
-        self.sat_kind = sat_kind
-        self.delta = delta
-
-    # solver_model_to_generalized_model
-    def get_assignments(self):
-        new_dict = dict()
-        for e in self._dreal_model:
-            # filter any messages not related to assignment
-            if ":" in e and "=" in e:
-                [var_decl, value] = e.split("=")
-                [var_name, var_type] = var_decl.split(":")
-                var_name = var_name.replace(" ", "")
-                if "Bool" in var_type:
-                    val = ""
-                    if "true" in value:
-                        val = "True"
-                    elif "false" in value:
-                        val = "False"
-                    else:
-                        raise NotSupportedError("cannot make dreal assignment")
-                    new_dict[Bool(var_name)] = BoolVal(val)
-                else:
-                    # assume that dreal only returns real
-                    [lower_bound, upper_bound] = str(value).replace("[", "").replace("]", "").split(",")
-                    # Preserve dReal's box.  Existing numerical consumers use
-                    # ``value`` (the midpoint), while validators can inspect
-                    # the original lower/upper bounds.
-                    new_dict[Real(var_name)] = DrealInterval(
-                        lower_bound, upper_bound
-                    )
-        return new_dict
 
 class dRealSolver(JobSolver):
     def __init__(self, config=None):
-        JobSolver.__init__(self, config)
+        super().__init__(config)
+        self.converter = DRealConverter()
+
     def add_reset_cond(self, bound: int):
         result = list()
         result.append(Eq(Real("tau_" + str(0)), Real("g@clock_0_0")))
@@ -254,7 +194,7 @@ class dRealSolver(JobSolver):
             for i in range(len(cur_integral.dynamics.exps)):
                 cur_id = cur_integral.end_vector[i].id[0:cur_integral.end_vector[i].id.find("_")]
                 cur_exp = substitution(cur_integral.dynamics.exps[i], sub_dict)
-                sub = "(= d/dt[" + cur_id + "] (" + drealObj(cur_exp) + "))"
+                sub = "(= d/dt[" + cur_id + "] (" + self.converter.convert(cur_exp) + "))"
                 sub_result = sub_result + " " + sub
             sub_result = sub_result + "))"
             declare_list.append(sub_result)
@@ -300,8 +240,8 @@ class dRealSolver(JobSolver):
         )
         # Keep declarations/bound discovery from the original query, even if
         # propagation removes all references to a flow or a clock.
-        results = [drealObj(propagate_boolean_constants(const))]
-        reset_dreal = [drealObj(item) for item in self.add_reset_cond(bound)]
+        results = [self.converter.convert(propagate_boolean_constants(const))]
+        reset_dreal = [self.converter.convert(item) for item in self.add_reset_cond(bound)]
         input_args, cleanup_path = self._solver_input(
             self._smt2_text(declares, results, reset_dreal), query_name
         )
@@ -350,7 +290,7 @@ class dRealSolver(JobSolver):
             line for line in (model_text + "\n" + stderr_text).splitlines()
             if line
         ]
-        assignment = DrealAssignment(
+        assignment = DRealEvaluator(
             model_lines, sat_kind="delta-sat" if result is SolverStatus.SAT else "sat",
             delta=delta,
         )
@@ -367,7 +307,7 @@ class dRealSolver(JobSolver):
                 pass
 
     def submit(self, const, on_complete=None, query_name=""):
-        from .dreal_runtime import validate_dreal_runtime
+        from .runtime import validate_dreal_runtime
         dreal_config = self.config.get_section("dreal")
         runtime = validate_dreal_runtime(dreal_config.get_value("executable-path"))
         dreal_config.set_value("executable-path", runtime["executable"])
@@ -405,7 +345,7 @@ class dRealSolver(JobSolver):
         except Exception as error:
             error_message = "parallel worker error: {}".format(error)
             solve_result = SolveResult(
-                SolverStatus.UNKNOWN, DrealAssignment([]), error=error_message
+                SolverStatus.UNKNOWN, DRealEvaluator([]), error=error_message
             )
         finally:
             self._cleanup_solver_input(cleanup_path)
@@ -415,307 +355,3 @@ class dRealSolver(JobSolver):
                 elapsed, solve_result.error, formula_size,
             )
             job.complete(solve_result)
-
-def check_os():
-    return platform.platform()
-
-
-@singledispatch
-def drealObj(const: Constraint):
-    raise NotSupportedError('Something wrong :: ' + str(const) + ":" + str(type(const)))
-
-
-@drealObj.register(RealVal)
-def _(const: RealVal):
-    return str(const.value)
-
-
-@drealObj.register(IntVal)
-def _(const: IntVal):
-    return str(const.value)
-
-
-@drealObj.register(BoolVal)
-def _(const: BoolVal):
-    if const.value == 'True':
-        return 'true'
-    elif const.value == 'False':
-        return 'false'
-    else:
-        raise NotSupportedError("Z3 solver cannot translate this")
-
-
-@drealObj.register(Variable)
-def _(const: Variable):
-    v_id = str(const.id)
-    v_id = v_id.replace("{", "@")
-    v_id = v_id.replace("}", "@")
-    v_id = v_id.replace(",", "@")
-    return v_id
-
-
-@drealObj.register(Geq)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(>= ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Gt)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(> ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Leq)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(<= ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Lt)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(< ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Eq)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(= ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Neq)
-def _(const):
-    reduceNot = Not(Eq(const.left, const.right))
-    return drealObj(reduceNot)
-
-
-@drealObj.register(Add)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(+ ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Sub)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(- ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Pow)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(^ ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Mul)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(* ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Div)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(/ ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Neg)
-def _(const):
-    x = drealObj(const.child)
-    result = '(- ' + str(0) + ' ' + x + ')'
-    return result
-
-
-@drealObj.register(Sqrt)
-def _(const):
-    x = drealObj(const.child)
-    result = '(sqrt ' + x + ')'
-    return result
-
-
-@drealObj.register(Sin)
-def _(const):
-    x = drealObj(const.child)
-    result = '(sin ' + x + ')'
-    return result
-
-
-@drealObj.register(Cos)
-def _(const):
-    x = drealObj(const.child)
-    result = '(cos ' + x + ')'
-    return result
-
-
-@drealObj.register(Tan)
-def _(const):
-    x = drealObj(const.child)
-    result = '(/ (sin ' + x + ') (cos ' + x + '))'
-    return result
-
-
-@drealObj.register(Arcsin)
-def _(const):
-    x = drealObj(const.child)
-    result = '(asin ' + x + ')'
-    return result
-
-
-@drealObj.register(Arccos)
-def _(const):
-    x = drealObj(const.child)
-    result = '(acos ' + x + ')'
-    return result
-
-
-@drealObj.register(Arctan)
-def _(const):
-    x = drealObj(const.child)
-    result = '(atan ' + x + ')'
-    return result
-
-
-@drealObj.register(And)
-def _(const):
-    yicesargs = [drealObj(c) for c in const.children]
-    if len(yicesargs) < 1:
-        return 'true'
-    elif len(yicesargs) < 2:
-        return yicesargs[0]
-    else:
-        result = '(and ' + ' '.join(yicesargs) + ')'
-        return result
-
-
-@drealObj.register(Or)
-def _(const):
-    yicesargs = [drealObj(c) for c in const.children]
-    if len(yicesargs) < 1:
-        return 'false'
-    elif len(yicesargs) < 2:
-        return yicesargs[0]
-    else:
-        result = '(or ' + ' '.join(yicesargs) + ')'
-        return result
-
-
-@drealObj.register(Implies)
-def _(const):
-    x = drealObj(const.left)
-    y = drealObj(const.right)
-    result = '(=> ' + x + ' ' + y + ')'
-    return result
-
-
-@drealObj.register(Not)
-def _(const):
-    x = drealObj(const.child)
-    result = '(not ' + x + ')'
-    return result
-
-
-@drealObj.register(Integral)
-def _(const: Integral):
-    if isinstance(const.dynamics, Function):
-        return drealObj(make_dynamics_consts(const.dynamics))
-
-    s = const.end_vector[0].id.find("_")
-    e = const.end_vector[0].id.rfind("_")
-
-    new_end_vector = const.end_vector.copy()
-    new_start_vector = const.start_vector.copy()
-
-    bound = const.end_vector[0].id[s + 1:e]
-
-    new_end_vector.append(Real("g@clock_" + str(bound) + "_t"))
-    new_start_vector.append(Real("g@clock_" + str(bound) + "_0"))
-
-    setting_end = "(= " + str(new_end_vector).replace(",", "") + " (integral 0. "
-
-    setting_end = setting_end + "time_" + bound + " " + str(new_start_vector).replace(",",
-                                                                                      "") + " flow_" + str(
-        int(const.current_mode_number) + 1) + "))"
-
-    return setting_end
-
-
-@drealObj.register(Forall)
-def _(const: Forall):
-    if isinstance(const.const, (Or, Implies)):
-        from ..constraints.quantified_flow import eliminate_boolean_flow_condition
-        return drealObj(eliminate_boolean_flow_condition(const))
-    if isinstance(const.integral.dynamics, Function):
-        bound_str = str(int(const.end_tau.id[4:]) - 1)
-        if len(get_vars(const.const)) == 0 or isinstance(const.const, Bool):
-            return drealObj(const.const)
-        if isinstance(const.const, Not):
-            if isinstance(const.const.child, Bool):
-                return drealObj(const.const)
-            reduced = reduce_not(const.const)
-            return drealObj(Forall(
-                const.current_mode_number, const.end_tau, const.start_tau,
-                reduced, const.integral,
-            ))
-        if isinstance(const.const, Implies):
-            left = Forall(
-                const.current_mode_number, const.end_tau, const.start_tau,
-                reduce_not(Not(const.const.left)), const.integral,
-            )
-            right = Forall(
-                const.current_mode_number, const.end_tau, const.start_tau,
-                const.const.right, const.integral,
-            )
-            return drealObj(Or([left, right]))
-        if isinstance(const.const, (And, Or)):
-            children = [
-                child if isinstance(child, Bool) else Forall(
-                    const.current_mode_number, const.end_tau,
-                    const.start_tau, child, const.integral,
-                )
-                for child in const.const.children
-            ]
-            return drealObj(const.const.__class__(children))
-
-        op_dict = {Gt: Gt, Geq: Geq, Lt: Lt, Leq: Leq, Eq: Eq, Neq: Neq}
-        expression = Sub(const.const.left, const.const.right)
-        normalized = reverse_inequality(
-            op_dict[type(const.const)](expression, RealVal("0"))
-        )
-        algebraic = make_forall_consts(Forall(
-            const.current_mode_number, const.end_tau, const.start_tau,
-            normalized, const.integral,
-        ))
-        return drealObj(And([
-            Eq(Real("currentMode_" + bound_str),
-               RealVal(str(const.current_mode_number))),
-            algebraic,
-        ]))
-
-    cur_inv = substitution_zero2t(const.const)
-    # all bounds are same
-    bound = get_max_bound(const.const)
-    d_obj = drealObj(cur_inv)
-    return "(and (= currentMode_{} {}) (forall_t {} [0 time_{}] ({})))".format(bound, const.current_mode_number,
-                                                                               const.current_mode_number + 1, bound,
-                                                                               d_obj)

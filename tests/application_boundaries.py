@@ -18,7 +18,7 @@ from stlmc.constraints.constraints import (
 )
 from stlmc.constraints.substitution import substitution
 from stlmc.objects.configuration import Configuration, Section
-from stlmc.solver.abstract_solver import SolveResult, SolverStatus
+from stlmc.solver.common import SolveResult, SolverStatus
 
 
 def configuration(**overrides):

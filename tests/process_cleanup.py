@@ -10,7 +10,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from stlmc.execution.runner import NormalRunner, ParallelAlgRunner
 from stlmc.execution.progress import ProgressTracker
-from stlmc.solver.abstract_solver import JobSolver, SolveResult, SolverJob, SolverStatus, ThreadWorker
+from stlmc.solver.common import JobSolver, SolveResult, SolverJob, SolverStatus, ThreadWorker
 
 
 class FakeClock:
@@ -127,7 +127,7 @@ class ParallelRunnerCleanupTest(unittest.TestCase):
 import subprocess, sys
 from unittest.mock import patch
 from stlmc.cli.mc import main
-from stlmc.solver.abstract_solver import JobSolver, SolverJob
+from stlmc.solver.common import JobSolver, SolverJob
 class Solver(JobSolver):
     def submit(self, const, **kwargs):
         worker = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])

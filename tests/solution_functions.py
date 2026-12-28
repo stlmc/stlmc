@@ -174,7 +174,7 @@ class SolutionFunctionTest(unittest.TestCase):
                     self.assertEqual(solver.check(), z3.sat if expected else z3.unsat)
                     self.assertEqual(cvc_solver.checkSat().isSat(), expected)
                     from stlmc.solver.cvc5 import _solve
-                    from stlmc.solver.abstract_solver import SolverStatus
+                    from stlmc.solver.common import SolverStatus
                     status, assignments, error = _solve(formula, "QF_NRA")
                     self.assertEqual(status, SolverStatus.SAT if expected
                                      else SolverStatus.UNSAT)

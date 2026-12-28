@@ -7,6 +7,7 @@ small probes detect that failure, not arbitrary solver unsoundness.
 
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import signal
@@ -14,8 +15,8 @@ import subprocess
 import tempfile
 import threading
 
-from ..exceptions import SolverUnavailableError
-from ..cli.dependency_policy import DREAL_VERSION, DREAL_KNOWN_LIMITATIONS_WARNING
+from ...exceptions import SolverUnavailableError
+from ...cli.dependency_policy import DREAL_VERSION, DREAL_KNOWN_LIMITATIONS_WARNING
 
 
 _PROBE_TIMEOUT = 5
@@ -182,3 +183,7 @@ def validate_dreal_runtime(executable):
         # and retained in metadata, without a warning on every CLI invocation.
         _SUCCESS_CACHE[key] = result
         return dict(result)
+
+
+def check_os():
+    return platform.platform()

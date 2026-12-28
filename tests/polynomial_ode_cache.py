@@ -94,7 +94,7 @@ class PolynomialODECacheTest(unittest.TestCase):
     def test_solver_worker_reuses_solutions_only_within_one_goal(self):
         from unittest.mock import Mock
         from stlmc.encoding.model_checking import ModelCheckingAlgorithm
-        from stlmc.solver.abstract_solver import ThreadWorker
+        from stlmc.solver.common import ThreadWorker
 
         def encode():
             return translation.polynomial_ode_solution(self.flow, self.elapsed)

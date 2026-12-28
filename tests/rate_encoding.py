@@ -12,7 +12,7 @@ from stlmc.constraints.constraints import BoolVal, Ode, Real, RealVal
 from stlmc.encoding.rate import RateEncoding
 from stlmc.objects.goal import ReachGoal, StlGoal
 from stlmc.parser.model_visitor import ModelVisitor
-from stlmc.solver.z3 import Z3FormulaSolver, z3Obj
+from stlmc.solver.z3 import Z3IncrementalSolver, z3Obj
 
 
 class RateEncodingTest(unittest.TestCase):
@@ -68,7 +68,7 @@ goal: true;
                     concrete=concrete, smt_preprocess=False, use_unary_bounded_temporal_form=False,
                 )
                 algorithm = TwoStepAlgorithm(
-                    scenario_solver_factory=Z3FormulaSolver, core_solver_factory=Z3FormulaSolver,
+                    scenario_solver_factory=Z3IncrementalSolver, core_solver_factory=Z3IncrementalSolver,
                     options=options,
                 )
                 # Inspect the actual inputs before submitting any native solver job.

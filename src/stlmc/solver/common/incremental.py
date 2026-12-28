@@ -1,11 +1,68 @@
-"""Scoped bookkeeping shared by assumption-based exact solver adapters."""
+import abc
+from abc import ABC
 
-from .abstract_solver import IncrementalFormulaSolver, SolverStatus
-from ..constraints.analysis import get_vars
-from ..utils.interrupt import raise_if_interrupted
+from ...constraints.analysis import get_vars
+from ...constraints.constraints import Bool, BoolVal, Int, Real
+from ...utils.interrupt import raise_if_interrupted
+from .result import SolverStatus
 
 
-class AssumptionFormulaSolver(IncrementalFormulaSolver):
+class IncrementalSolver(ABC):
+    """Backend-neutral incremental solver over STLmc Formula objects.
+
+    Track IDs are unique within active scopes; reuse after pop is allowed.
+    Models expose active formula variables and exact eval values, not private
+    guards. fork() copies active assertions and tracks into a new flat scope.
+    Native model handles are intended for use before the next solver mutation.
+    """
+
+    @abc.abstractmethod
+    def add(self, formula):
+        pass
+
+    @abc.abstractmethod
+    def push(self):
+        pass
+
+    @abc.abstractmethod
+    def pop(self):
+        pass
+
+    @abc.abstractmethod
+    def check(self) -> SolverStatus:
+        pass
+
+    @abc.abstractmethod
+    def model(self):
+        pass
+
+    def scenario_model(self):
+        """Return an evaluable model, Boolean values, and numeric variables."""
+        model = self.model()
+        boolean_values = {}
+        numeric_variables = set()
+        for variable, value in model.get_assignments().items():
+            if isinstance(variable, Bool) and isinstance(value, BoolVal):
+                boolean_values[variable] = value
+            else:
+                assert isinstance(variable, (Int, Real))
+                numeric_variables.add(variable)
+        return model, boolean_values, numeric_variables
+
+    @abc.abstractmethod
+    def track(self, formula, track_id: str):
+        pass
+
+    @abc.abstractmethod
+    def unsat_core(self):
+        pass
+
+    @abc.abstractmethod
+    def fork(self):
+        pass
+
+
+class AssumptionIncrementalSolver(IncrementalSolver):
     """Native hooks use private guard terms, never user-visible symbols.
 
     Track IDs must be unique while active. A fork is an independent, flat

@@ -10,7 +10,7 @@ from ..exceptions import IllegalArgumentError, NotSupportedError, ParsingError
 from ..objects.goal import ReachGoal, reach_goal, validate_reach_formula
 from ..parser.checker import check_validity
 from ..solver.capability import validate_formula_solver_support, validate_model_solver_support
-from ..solver.solver_factory import SolverFactory
+from ..solver.factory import SolverFactory
 from .algorithm_factory import AlgorithmFactory
 from .options import RunOptions
 from .result import AlgorithmResult, interpret_algorithm_result

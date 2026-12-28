@@ -74,7 +74,7 @@ from stlmc.constraints.boolean_abstraction import make_boolean_abstract_consts
 from stlmc.constraints.encoding_helpers import clause
 from stlmc.encoding.static_learning import StaticLearner
 from stlmc.encoding.symbolic_discrete import reach_time_ordering
-from stlmc.solver.abstract_solver import SolverStatus
+from stlmc.solver.common import SolverStatus
 from stlmc.solver.yices import yicesObj
 
 queries = []

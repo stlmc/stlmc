@@ -20,7 +20,7 @@ from ..execution.runner import Algorithm
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal, ReachGoal
 from ..objects.model import Model
-from ..solver.abstract_solver import JobSolver, SolverStatus
+from ..solver.common import JobSolver, SolverStatus
 from ..utils.print import Printer
 from ..utils.interrupt import raise_if_interrupted
 from ..application.result import AlgorithmResult, SearchStatus
@@ -34,12 +34,12 @@ fully_stable_stl_formula = bounded_stl_formula
 class OneStepAlgorithm(Algorithm):
     """Solve the complete encoding directly, without two-step abstraction."""
     def __init__(self, path_provider: PathProvider = None,
-                 formula_solver_factory=None, options=None):
+                 incremental_solver_factory=None, options=None):
         self.debug_name = ""
         self.path_provider = path_provider or SymbolicPathProvider()
-        if formula_solver_factory is None:
-            raise ValueError("formula_solver_factory is required")
-        self.formula_solver_factory = formula_solver_factory
+        if incremental_solver_factory is None:
+            raise ValueError("incremental_solver_factory is required")
+        self.incremental_solver_factory = incremental_solver_factory
         self.options = options
 
     def set_debug(self, msg: str):
@@ -67,7 +67,7 @@ class OneStepAlgorithm(Algorithm):
             model.gen_stl_condition()
 
         static_learner = StaticLearner(
-            model, goal_f, self.formula_solver_factory
+            model, goal_f, self.incremental_solver_factory
         )
         max_bound = int(bound)
         max_depth = max_bound + int(is_reach)

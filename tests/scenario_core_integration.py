@@ -28,10 +28,10 @@ import json, os, sys, re
 from dataclasses import replace
 from stlmc.application.options import RunOptions
 from stlmc.constraints.constraints import And, Or, Not, Bool, BoolVal, Eq
-from stlmc.solver.z3 import Z3FormulaSolver, Z3Solver
-from stlmc.solver.solver_factory import SolverFactory
+from stlmc.solver.z3 import Z3IncrementalSolver, Z3Solver
+from stlmc.solver.factory import SolverFactory
 from stlmc.exceptions import SolverUnavailableError
-from stlmc.solver.abstract_solver import SolverStatus
+from stlmc.solver.common import SolverStatus
 from stlmc.algorithms.two_step import TwoStepAlgorithm
 import stlmc.algorithms.two_step as two_step_module
 original_matching = two_step_module.bounded_proposition_matching
@@ -51,8 +51,8 @@ original = RunOptions.from_configuration.__func__
 RunOptions.from_configuration = classmethod(lambda cls, config: replace(
     original(cls, config),
     use_unary_bounded_temporal_form=os.environ['EQUIVALENT'] == '1'))
-core_class = SolverFactory().generate_formula_solver_factory(role='core')
-scenario_class = SolverFactory().generate_formula_solver_factory()
+core_class = SolverFactory().generate_incremental_solver_factory(role='core')
+scenario_class = SolverFactory().generate_incremental_solver_factory()
 original_core = core_class.unsat_core
 expected_partition = None
 expected_terminal = None
@@ -94,7 +94,7 @@ def audited_core(self):
     expected_block = auxiliary
     for backend in ('z3', 'yices', 'cvc5'):
         try:
-            replay = SolverFactory().generate_formula_solver_factory(backend)()
+            replay = SolverFactory().generate_incremental_solver_factory(backend)()
         except SolverUnavailableError:
             continue
         for item in self._assertions:
@@ -244,12 +244,12 @@ class ScenarioCoreIntegrationTest(unittest.TestCase):
 
     def test_independent_backend_pairs_preserve_conditional_core_and_matching(self):
         sys.path.insert(0, str(ROOT/'src'))
-        from stlmc.solver.solver_factory import SolverFactory
+        from stlmc.solver.factory import SolverFactory
         from stlmc.exceptions import SolverUnavailableError
         available = []
         for backend in ('z3', 'yices', 'cvc5'):
             try:
-                SolverFactory().generate_formula_solver_factory(backend)()
+                SolverFactory().generate_incremental_solver_factory(backend)()
             except SolverUnavailableError:
                 continue
             available.append(backend)
@@ -268,10 +268,10 @@ class ScenarioCoreIntegrationTest(unittest.TestCase):
         # No auditing hooks/third-backend replay: those change native lifetimes
         # and previously masked the pinned cvc5 cleanup crash.
         sys.path.insert(0, str(ROOT/'src'))
-        from stlmc.solver.solver_factory import SolverFactory
+        from stlmc.solver.factory import SolverFactory
         from stlmc.exceptions import SolverUnavailableError
         try:
-            SolverFactory().generate_formula_solver_factory('cvc5')()
+            SolverFactory().generate_incremental_solver_factory('cvc5')()
         except SolverUnavailableError as error:
             self.skipTest(str(error))
         wrapper = '''import faulthandler

@@ -199,7 +199,7 @@ class DrealBuildTest(unittest.TestCase):
                 mock.patch.object(builder, "_unpack", side_effect=self.fake_source), \
                 mock.patch.object(builder, "_run", side_effect=run), \
                 mock.patch("stlmc.cli.native_linkage.audit_static_linkage", return_value={"fully_static": True}) as linkage, \
-                mock.patch("stlmc.solver.dreal_runtime.validate_dreal_runtime", return_value={"ode_supported": True}) as runtime, \
+                mock.patch("stlmc.solver.dreal.runtime.validate_dreal_runtime", return_value={"ode_supported": True}) as runtime, \
                 mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/bad", "CMAKE_LIBRARY_PATH": "/bad", "CONFIG_SITE": "/bad", "DESTDIR": "/bad", "GNUMAKEFLAGS": "--eval=unsafe", "CMAKE_GENERATOR": "Ninja"}):
             executable = builder.build_dreal(destination, jobs=4)
         self.assertEqual(executable, destination / "bin/dReal")

@@ -7,7 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from stlmc.constraints.constraints import Bool, Real
-from stlmc.solver.abstract_solver import SolverStatus
+from stlmc.solver.common import SolverStatus
 from stlmc.solver.dreal import DrealAssignment, DrealInterval, dRealSolver
 
 

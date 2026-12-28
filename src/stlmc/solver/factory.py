@@ -8,9 +8,9 @@ from .availability import find_dreal
 class SolverFactory:
     def generate_core_solver_factory(self):
         """Select the core backend independently of scenario enumeration."""
-        return SolverFactory.generate_formula_solver_factory(self, role="core")
+        return SolverFactory.generate_incremental_solver_factory(self, role="core")
 
-    def generate_formula_solver_factory(self, backend=None, role="scenario"):
+    def generate_incremental_solver_factory(self, backend=None, role="scenario"):
         """Return the internal exact-theory solver adapter factory."""
         if role not in ("scenario", "core"):
             raise ValueError("unknown internal solver role: {}".format(role))
@@ -18,9 +18,9 @@ class SolverFactory:
             "STLMC_{}_SOLVER".format(role.upper()), "z3"
         )).strip().lower()
         adapters = {
-            "z3": ("z3", "Z3FormulaSolver"),
-            "yices": ("yices", "YicesFormulaSolver"),
-            "cvc5": ("cvc5", "CVC5FormulaSolver"),
+            "z3": ("z3", "Z3IncrementalSolver"),
+            "yices": ("yices", "YicesIncrementalSolver"),
+            "cvc5": ("cvc5", "CVC5IncrementalSolver"),
         }
         if backend not in adapters:
             raise SolverUnavailableError(
@@ -37,12 +37,16 @@ class SolverFactory:
                 )
             ) from error
 
+    def generate_formula_solver_factory(self, backend=None, role="scenario"):
+        """Compatibility entry point for existing scenario factory overrides."""
+        return self.generate_incremental_solver_factory(backend, role)
+
     def generate_solver(self, config):
         common_section = config.get_section("common")
         solver_type = common_section.get_value("solver")
         if solver_type == 'z3':
             try:
-                from ..solver.z3 import Z3Solver
+                from .z3 import Z3Solver
             except Exception as error:
                 raise SolverUnavailableError(
                     "Z3 is unavailable. Run: stlmc-installer install --solver z3"
@@ -62,13 +66,13 @@ class SolverFactory:
                     "-executable-path /path/to/dReal".format(executable)
                 )
             dreal_section.set_value("executable-path", executable)
-            from .dreal_runtime import validate_dreal_runtime
+            from .dreal.runtime import validate_dreal_runtime
             validate_dreal_runtime(executable)
-            from ..solver.dreal import dRealSolver
+            from .dreal import dRealSolver
             return dRealSolver(config)
         elif solver_type == 'yices':
             try:
-                from ..solver.yices import YicesSolver
+                from .yices import YicesSolver
             except Exception as error:
                 raise SolverUnavailableError(
                     "Yices is unavailable ({}). Run: stlmc-installer install --solver yices".format(error)
@@ -76,7 +80,7 @@ class SolverFactory:
             return YicesSolver(config)
         elif solver_type == 'cvc5':
             try:
-                from ..solver.cvc5 import CVC5Solver
+                from .cvc5 import CVC5Solver
             except Exception as error:
                 raise SolverUnavailableError(
                     "CVC5 is unavailable. Run: stlmc-installer install --solver cvc5"

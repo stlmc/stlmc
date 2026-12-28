@@ -1,6 +1,6 @@
 from typing import List
 
-from ..objects.configuration import Section
+from ...objects.configuration import Section
 
 
 def get_dreal_solver_args(dreal_section: Section) -> List[str]:

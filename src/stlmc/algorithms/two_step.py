@@ -10,7 +10,7 @@ from ..execution.runner import Algorithm, NormalRunner, ParallelAlgRunner
 from ..objects.configuration import Configuration
 from ..objects.goal import Goal, ReachGoal
 from ..objects.model import Model, StlMC
-from ..solver.abstract_solver import JobSolver, SolverStatus
+from ..solver.common import JobSolver, SolverStatus
 from ..utils.print import Printer
 from ..utils.interrupt import raise_if_interrupted
 from ..application.result import AlgorithmResult, SearchStatus
@@ -59,8 +59,8 @@ class TwoStepAlgorithm(Algorithm):
             raise ValueError("scenario_solver_factory is required")
         self.scenario_solver_factory = scenario_solver_factory
         if core_solver_factory is None:
-            from ..solver.solver_factory import SolverFactory
-            core_solver_factory = SolverFactory().generate_formula_solver_factory(role="core")
+            from ..solver.factory import SolverFactory
+            core_solver_factory = SolverFactory().generate_core_solver_factory()
         self.core_solver_factory = core_solver_factory
         self.scenario_solver = scenario_solver_factory("QF_LRA")
         self.minimize_solver = core_solver_factory("QF_LRA")

@@ -23,8 +23,8 @@ from stlmc.algorithms.two_step import (
 from stlmc.encoding.static_learning import renamed_discrete_variable
 from stlmc.encoding.model_linking import path2const, contradiction_gen
 from stlmc.encoding.symbolic_discrete import chi
-from stlmc.solver.abstract_solver import SolverStatus
-from stlmc.solver.z3 import Z3FormulaSolver, z3Obj
+from stlmc.solver.common import SolverStatus
+from stlmc.solver.z3 import Z3IncrementalSolver, z3Obj
 from stlmc.algorithms.scenario_refinement import (
     boolean_core_assignments, is_temporal_auxiliary, relevant_boolean_abstract_links,
 )
@@ -237,7 +237,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
         self.assertEqual(solver.check(), z3.unsat)
 
     def test_false_boolean_literal_keeps_its_polarity(self):
-        solver = Z3FormulaSolver()
+        solver = Z3IncrementalSolver()
         proposition = Bool("proposition")
         literal = assert_and_track_assignment(
             solver, proposition, self.false, "boolean-false"
@@ -248,7 +248,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
         self.assertIn("boolean-false", solver.unsat_core())
 
     def test_false_arithmetic_literal_is_available_to_the_core(self):
-        solver = Z3FormulaSolver("QF_LRA")
+        solver = Z3IncrementalSolver("QF_LRA")
         x = Real("x")
         clause = Gt(x, RealVal("0"))
         literal = assert_and_track_assignment(
@@ -270,14 +270,14 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
             "auxiliary": Eq(auxiliary, BoolVal("True")),
             "primary": Eq(primary, BoolVal("True")),
         }
-        solver = Z3FormulaSolver()
+        solver = Z3IncrementalSolver()
         for track_id, literal in assignments.items():
             solver.track(literal, track_id)
         solver.add(Not(psi))
 
         self.assertEqual(solver.check(), SolverStatus.UNSAT)
         core_literals = [assignments[item] for item in solver.unsat_core()]
-        implication_check = Z3FormulaSolver()
+        implication_check = Z3IncrementalSolver()
         implication_check.add(And(core_literals))
         implication_check.add(Not(psi))
         self.assertEqual(implication_check.check(), SolverStatus.UNSAT)
@@ -290,7 +290,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
             "redundant-track": Eq(redundant, BoolVal("True")),
         }
         base = Not(And([a, b]))
-        solver = Z3FormulaSolver()
+        solver = Z3IncrementalSolver()
         solver.add(base)
         for track_id, literal in assignments.items():
             solver.track(literal, track_id)
@@ -299,7 +299,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
         core = solver.unsat_core()
         self.assertNotIn("redundant-track", core)
         for omitted in core:
-            necessity_check = Z3FormulaSolver()
+            necessity_check = Z3IncrementalSolver()
             necessity_check.add(base)
             necessity_check.add(And([
                 assignments[item] for item in core if item != omitted
@@ -314,7 +314,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
         enabled = Bool("enabled")
         square = Eq(x * x, RealVal("2"))
         nearby = Lt(x, RealVal("1.41421356237309504880168872420969807856"))
-        solver = Z3FormulaSolver("QF_NRA")
+        solver = Z3IncrementalSolver("QF_NRA")
         solver.add(And([square, Gt(x, RealVal("0")), enabled]))
         self.assertEqual(solver.check(), SolverStatus.SAT)
 
@@ -330,7 +330,7 @@ class ScenarioMinimizationPolarityTest(unittest.TestCase):
     def test_concrete_scenario_keeps_arithmetic_clause_polarity(self):
         x = Real("x")
         clause = Gt(x, RealVal("0"))
-        solver = Z3FormulaSolver("QF_LRA")
+        solver = Z3IncrementalSolver("QF_LRA")
         solver.add(Leq(x, RealVal("0")))
         self.assertEqual(solver.check(), SolverStatus.SAT)
         literals = evaluated_arithmetic_literals({clause}, {x}, solver.model())

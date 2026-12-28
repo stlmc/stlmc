@@ -72,7 +72,7 @@ class YicesExecutionGuardTest(unittest.TestCase):
         with mock.patch.object(self.yices_api, 'is_thread_safe', return_value=False):
             solver = self.adapter(self.config)
             self.config.get_section('common').set_value('parallel', 'true')
-            with mock.patch('stlmc.solver.yices.ThreadWorker') as worker:
+            with mock.patch('stlmc.solver.yices.solver.ThreadWorker') as worker:
                 with self.assertRaisesRegex(SolverUnavailableError, 'thread-safe'):
                     solver.submit(None)
                 worker.assert_not_called()
@@ -187,10 +187,10 @@ class SolverFreeCliTest(unittest.TestCase):
     def test_missing_selected_backend_has_installer_hint(self):
         for backend in ('z3', 'yices', 'cvc5'):
             result = self.run_child('''
-from stlmc.solver.solver_factory import SolverFactory
+from stlmc.solver.factory import SolverFactory
 from stlmc.exceptions import SolverUnavailableError
 try:
-    SolverFactory().generate_formula_solver_factory(BACKEND)
+    SolverFactory().generate_incremental_solver_factory(BACKEND)
 except SolverUnavailableError as error:
     print(error)
 else:
@@ -213,7 +213,7 @@ except SolverUnavailableError as error:
 
     def test_missing_default_core_backend_has_role_and_installer_hint(self):
         result = self.run_child('''
-from stlmc.solver.solver_factory import SolverFactory
+from stlmc.solver.factory import SolverFactory
 from stlmc.exceptions import SolverUnavailableError
 try:
     SolverFactory().generate_core_solver_factory()
