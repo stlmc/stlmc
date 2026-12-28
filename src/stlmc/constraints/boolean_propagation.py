@@ -15,6 +15,7 @@ class BooleanConstantPropagator:
     def __init__(self):
         self.assignments = {}
         self.cache = {}
+        self.constants = {False: BoolVal("False"), True: BoolVal("True")}
 
     def _collect_assignments(self, formula):
         """Return False on conflict, preserving first occurrence order otherwise."""
@@ -35,21 +36,26 @@ class BooleanConstantPropagator:
                 elif isinstance(node.right, Bool):
                     variable, value = node.right, boolean_value(node.left)
             if variable is not None and value is not None:
-                if variable in assignments and assignments[variable] != value:
+                if assignments.setdefault(variable, value) != value:
                     return False
-                assignments[variable] = value
         return True
+
+    def _negate(self, child):
+        """Negate an already simplified child without traversing it again."""
+        value = boolean_value(child)
+        return self.constants[not value] if value is not None else Not(child)
 
     def _simplify(self, node):
         cache = self.cache
-        assignments = self.assignments
         # Identity is only a local DAG cache key, never a generated symbol.
         identity = id(node)
         if identity in cache:
-            return cache[identity][1]
+            return cache[identity]
         result = node
-        if isinstance(node, Bool) and node in assignments:
-            result = BoolVal(str(assignments[node]))
+        if isinstance(node, Bool):
+            value = self.assignments.get(node)
+            if value is not None:
+                result = self.constants[value]
         elif isinstance(node, (And, Or)):
             conjunction = isinstance(node, And)
             children = []
@@ -58,48 +64,51 @@ class BooleanConstantPropagator:
                 value = boolean_value(child)
                 if value is not None:
                     if value != conjunction:
-                        result = BoolVal(str(value))
+                        result = self.constants[value]
                         break
                     continue
                 children.append(child)
             else:
                 if not children:
-                    result = BoolVal(str(conjunction))
+                    result = self.constants[conjunction]
                 elif len(children) == 1:
                     result = children[0]
                 else:
                     result = type(node)(children)
         elif isinstance(node, Not):
-            child = self._simplify(node.child)
-            value = boolean_value(child)
-            result = BoolVal(str(not value)) if value is not None else Not(child)
+            result = self._negate(self._simplify(node.child))
         elif isinstance(node, Implies):
-            left, right = self._simplify(node.left), self._simplify(node.right)
-            lv, rv = boolean_value(left), boolean_value(right)
-            if lv is False or rv is True:
-                result = BoolVal("True")
-            elif lv is True:
-                result = right
-            elif rv is False:
-                result = self._simplify(Not(left))
+            left = self._simplify(node.left)
+            lv = boolean_value(left)
+            if lv is False:
+                result = self.constants[True]
             else:
-                result = Implies(left, right)
+                right = self._simplify(node.right)
+                rv = boolean_value(right)
+                if rv is True:
+                    result = self.constants[True]
+                elif lv is True:
+                    result = right
+                elif rv is False:
+                    result = Not(left)
+                else:
+                    result = Implies(left, right)
         elif isinstance(node, (Eq, Neq)) and (
                 isinstance(node.left, Formula) and isinstance(node.right, Formula)):
             left, right = self._simplify(node.left), self._simplify(node.right)
             lv, rv = boolean_value(left), boolean_value(right)
             if lv is not None:
                 positive = lv if isinstance(node, Eq) else not lv
-                result = right if positive else self._simplify(Not(right))
+                result = right if positive else self._negate(right)
             elif rv is not None:
                 positive = rv if isinstance(node, Eq) else not rv
-                result = left if positive else self._simplify(Not(left))
+                result = left if positive else self._negate(left)
             else:
                 result = type(node)(left, right)
         # Numeric atoms, integrals, and universal flow constraints are opaque.
-        # Retain the input too: temporary Not nodes must not have their ids
-        # recycled while this traversal is still using the cache.
-        cache[identity] = (node, result)
+        # Only nodes from the live input tree are visited, so their ids
+        # remain valid until propagate clears the cache.
+        cache[identity] = result
         return result
 
     def propagate(self, formula):
@@ -113,7 +122,7 @@ class BooleanConstantPropagator:
             if not assignments:
                 return reduced
             return And([reduced, *[
-                Eq(variable, BoolVal(str(value)))
+                Eq(variable, self.constants[value])
                 for variable, value in assignments.items()
             ]])
         finally:

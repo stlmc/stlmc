@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from stlmc.constraints.analysis import get_vars
 from stlmc.constraints.boolean_propagation import BooleanConstantPropagator
 from stlmc.constraints.constraints import (
-    And, Bool, Eq, Forall, Gt, Implies, Integral, Not, Ode, Or, Real, RealVal,
+    And, Bool, BoolVal, Eq, Forall, Gt, Implies, Integral, Neq, Not, Ode, Or, Real, RealVal,
 )
 
 
@@ -35,6 +35,29 @@ class BooleanPropagationTest(unittest.TestCase):
                 expected = {flag} if value else {flag, alternative}
                 self.assertEqual(get_vars(result), expected)
         self.assertEqual(shared.children, [flag, alternative])
+
+    def test_negation_folds_constants_and_preserves_reduced_operands(self):
+        flag, other = Bool("flag"), Bool("other")
+        propagator = BooleanConstantPropagator()
+        for formula in (
+                Eq(BoolVal("False"), Or([flag, BoolVal("False")])),
+                Neq(And([flag, BoolVal("True")]), BoolVal("True")),
+                Implies(Or([flag, BoolVal("False")]), BoolVal("False"))):
+            result = propagator.propagate(formula)
+            self.assertIsInstance(result, Not)
+            self.assertIs(result.child, flag)
+        result = propagator.propagate(Neq(BoolVal("True"), Or([BoolVal("True"), other])))
+        self.assertIsInstance(result, BoolVal)
+        self.assertEqual(result.value, "False")
+
+    def test_false_antecedent_skips_deep_consequent(self):
+        consequent = Bool("unused")
+        for _ in range(sys.getrecursionlimit() + 1):
+            consequent = Not(consequent)
+        formula = Implies(BoolVal("False"), consequent)
+        result = BooleanConstantPropagator().propagate(formula)
+        self.assertIsInstance(result, BoolVal)
+        self.assertEqual(result.value, "True")
 
     def test_arithmetic_and_flow_constraints_remain_opaque(self):
         flag = Bool("flag")
